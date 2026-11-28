@@ -26,14 +26,22 @@ generated files by hand (`.mcp.json`, `.cursor/mcp.json`, the generated block in
 
 ## A skill (all three tools)
 
-1. Create `.agents/skills/<skill-name>/SKILL.md`. Frontmatter: only `name` and
+Do not touch `.claude/skills`; it is a symlink to `.agents/skills`.
+
+**Published in a public repo (third-party):** always install it, never copy files in:
+`npx skills add <owner/repo> --skill <name> --agent claude-code codex cursor -y`.
+It lands in `.agents/skills/` and the CLI records its source, commit and hash in
+`skills-lock.json`. Never edit that file by hand. Leave the installed files exactly as
+they are; `npx skills ls` should show it as tracked, not modified. Read the skill before
+committing: skills run with full agent permissions.
+
+**Written for this repo (or a third-party skill you need to change):**
+1. Create or edit `.agents/skills/<skill-name>/SKILL.md`. Frontmatter: only `name` and
    `description`. Put supporting files in `references/` or `scripts/` next to it.
 2. Scripts inside a skill must be Python or Node, not bash, so they run on Windows.
-3. Do not touch `.claude/skills`; it is a symlink to `.agents/skills`.
-4. For a skill published in a public repo, install it instead with
-   `npx skills add <owner/repo> --skill <name> --agent claude-code codex cursor -y`. It
-   lands in `.agents/skills/` and is recorded in `skills-lock.json`. Read it before
-   committing: skills run with full agent permissions.
+3. If it came from a tracked skill, copy your edited folder somewhere safe, run
+   `npx skills remove <name> -y` (deletes the files and its lock entry), then put your
+   copy back. An update can then never overwrite your version.
 
 ## A Claude Code plugin (Claude Code only)
 
