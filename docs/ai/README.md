@@ -20,6 +20,9 @@ commit the source change plus every generated file together on a branch, and ope
 Skills installed from a public repo with `npx skills add <owner/repo>` are recorded in
 `skills-lock.json` (source and commit). Update them with `npx skills update --project`
 and review the diff like any other change: skills run with full agent permissions.
+`grill-me` (our merged version) and `add-shared-tool` (written for this repo) are
+intentionally not in the lock, so an update can never overwrite them. Updating
+`impeccable` re-adds a `metadata` block to its frontmatter; remove it again.
 
 Plugins are different per tool:
 
