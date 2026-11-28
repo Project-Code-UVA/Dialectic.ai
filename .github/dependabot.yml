@@ -1,0 +1,33 @@
+# Weekly dependency PRs. Minor and patch updates are grouped into one PR per area;
+# each major version gets its own PR so it can be reviewed on its own.
+# Not covered (bump by hand): the Supabase CLI version in .github/workflows/ and
+# @playwright/mcp in .ai/mcp.servers.json.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    groups:
+      web-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Must match the Node 24 runtime.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: uv
+    directory: /api
+    schedule:
+      interval: weekly
+    groups:
+      api-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]
