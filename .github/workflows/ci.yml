@@ -1,0 +1,123 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Every PR check is a job in this file. The ruleset on main requires only `ci-passed`,
+# which fails unless every other job succeeded. `wire-config` fails if a job here is
+# missing from `ci-passed.needs`, so adding a job never needs a ruleset change.
+
+jobs:
+  ai-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      # Fails if .mcp.json, .cursor/mcp.json or the generated block in
+      # .codex/config.toml no longer match .ai/mcp.servers.json.
+      - name: MCP configs are in sync
+        run: python scripts/sync-mcp.py --check
+
+      # Mode 120000 = committed as a symlink. A Windows machine without symlink
+      # support commits a plain text file here, which silently hides shared skills
+      # from Claude Code.
+      - name: Skills symlink is a real symlink
+        run: |
+          mode=$(git ls-files -s .claude/skills | cut -d' ' -f1)
+          target=$(git cat-file -p ":.claude/skills" 2>/dev/null || true)
+          if [ "$mode" != "120000" ] || [ "$target" != "../.agents/skills" ]; then
+            echo "::error::.claude/skills must be committed as a symlink to ../.agents/skills (run python scripts/setup-ai.py, see docs/ai/README.md)"
+            exit 1
+          fi
+
+      # A typo in settings.json makes Claude Code ignore the whole file.
+      - name: Claude settings are valid JSON
+        run: python -c "import json; json.load(open('.claude/settings.json', encoding='utf-8'))"
+
+      # CLAUDE.md must stay a one-line import. Rules belong in AGENTS.md, otherwise
+      # Claude users and Codex/Cursor users end up following different instructions.
+      - name: CLAUDE.md only imports AGENTS.md
+        run: |
+          if [ "$(tr -d ' \r\n' < CLAUDE.md)" != "@AGENTS.md" ]; then
+            echo "::error::CLAUDE.md must contain only '@AGENTS.md'. Put rules in AGENTS.md."
+            exit 1
+          fi
+
+  wire-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+      - run: uv run scripts/check-ci-wiring.py
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run format:check
+      - run: npm test
+      - run: npm run build
+
+  api:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: api
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          working-directory: api
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest
+
+  # Applies every migration to a throwaway local Supabase on the runner. Uses no
+  # secrets and never touches a hosted project.
+  db:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.4.0
+      - run: supabase db start
+      - run: supabase db reset
+      - run: supabase db lint --fail-on error
+
+  ci-passed:
+    if: always()
+    needs: [ai-config, wire-config, web, api, db]
+    runs-on: ubuntu-latest
+    steps:
+      - name: All required jobs succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e 'to_entries | all(.value.result == "success")' > /dev/null

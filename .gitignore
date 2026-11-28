@@ -1,0 +1,25 @@
+# AI tooling (scripts/setup-ai.py)
+CLAUDE.local.md
+.claude/settings.local.json
+
+# Secrets. Next.js also ignores env files under web/.
+.env
+.env.*
+!.env.example
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+
+# Supabase CLI local state
+supabase/.temp/
+supabase/.branches/
+
+# Local editor prompt from the Python extension. Not used by the app.
+.vscode/

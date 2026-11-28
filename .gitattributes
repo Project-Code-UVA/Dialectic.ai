@@ -1,0 +1,8 @@
+# AI tooling (scripts/setup-ai.py)
+* text=auto
+*.sh text eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+.mcp.json text eol=lf
+.cursor/mcp.json text eol=lf
+.codex/config.toml text eol=lf

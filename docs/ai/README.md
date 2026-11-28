@@ -1,0 +1,160 @@
+# AI tooling setup (Claude Code, Codex, Cursor)
+
+This repo is set up so everyone can use Claude Code, Codex or Cursor against the same
+rules, skills and MCP servers, on Mac and Windows. Anything merged to `main` (through a
+PR) reaches the whole team on their next pull.
+
+## Adding a new tool for the team
+
+| You found...                  | Where it goes                                                        | Reaches                       |
+| ----------------------------- | -------------------------------------------------------------------- | ----------------------------- |
+| An MCP server                 | `.ai/mcp.servers.json`, then `python3 scripts/sync-mcp.py`           | Claude Code, Codex, Cursor    |
+| A skill                       | `.agents/skills/<name>/SKILL.md`                                     | Claude Code, Codex, Cursor    |
+| A Claude Code plugin          | `.claude/settings.json` (`extraKnownMarketplaces` + `enabledPlugins`) | Claude Code only              |
+| Project rules                 | `AGENTS.md`                                                          | Claude Code, Codex, Cursor    |
+
+The easiest way: ask your AI to "use the add-shared-tool skill to add <thing>". It
+follows the steps in `.agents/skills/add-shared-tool/SKILL.md`. Then review the diff,
+commit the source change plus every generated file together on a branch, and open a PR.
+
+Skills installed from a public repo with `npx skills add <owner/repo>` are recorded in
+`skills-lock.json` (source and commit). Update them with `npx skills update --project`
+and review the diff like any other change: skills run with full agent permissions.
+
+Plugins are different per tool:
+
+- **Claude Code** can load plugins straight from the committed `.claude/settings.json`.
+  Teammates see a trust prompt the first time they open the repo. If a plugin shows
+  "enabled in project settings but isn't installed", run
+  `claude plugin install <plugin>@<marketplace> --scope project` once.
+- **Codex** plugins are installed per person in the Codex/ChatGPT app. (A repo-level
+  Codex plugin catalog exists but isn't set up here; ask if you want it.)
+- **Cursor** shares plugins only through a team marketplace configured by an admin in
+  the Cursor dashboard (Teams/Enterprise plans), not through the repo.
+
+If a plugin ships skills or an MCP server, add those through the skill/MCP rows above so
+all three tools get them.
+
+## Layout
+
+```
+AGENTS.md                      Project rules, single source of truth (all three tools)
+CLAUDE.md                      One line: @AGENTS.md  (Claude Code reads CLAUDE.md, not AGENTS.md)
+CLAUDE.local.md                Your personal Claude overrides (gitignored)
+
+.ai/mcp.servers.json           The ONLY place MCP servers are defined
+scripts/sync-mcp.py            Generates the three MCP configs; --check mode for CI
+scripts/setup-ai.py            One-time setup: skills symlink, .gitignore, .gitattributes
+scripts/check-ci-wiring.py     Fails CI if a job isn't covered by the ci-passed gate
+.github/workflows/ci.yml       All PR checks, plus the ci-passed gate
+
+.agents/skills/<name>/SKILL.md Shared skills (Codex and Cursor read this directly)
+skills-lock.json               Source and commit of skills installed with `npx skills add`
+.claude/skills                 Symlink -> ../.agents/skills (so Claude Code finds them)
+.claude/settings.json          Claude team permissions, hooks and plugins
+.claude/settings.local.json    Your personal Claude permissions (gitignored)
+
+.mcp.json                      GENERATED: Claude Code MCP servers
+.cursor/mcp.json               GENERATED: Cursor MCP servers
+.codex/config.toml             Codex settings; MCP block at the bottom is GENERATED
+```
+
+## Where to edit what
+
+| To change...                | Edit this                                                  | Never edit by hand                                                            |
+| --------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Project rules / conventions | `AGENTS.md`                                                | `CLAUDE.md` (CI enforces that it only contains `@AGENTS.md`)                  |
+| A shared skill              | `.agents/skills/<name>/SKILL.md`                           | anything under `.claude/skills/` (it is a symlink)                            |
+| An MCP server               | `.ai/mcp.servers.json`, then `python3 scripts/sync-mcp.py` | `.mcp.json`, `.cursor/mcp.json`, the generated block in `.codex/config.toml`  |
+| Claude permissions / plugins| `.claude/settings.json`                                    |                                                                               |
+| Codex-only settings         | `.codex/config.toml` (above the generated block)           |                                                                               |
+| Your personal preferences   | `CLAUDE.local.md`, or each tool's user-level config        |                                                                               |
+
+Keep shared skills portable: the `SKILL.md` frontmatter should have only `name` and
+`description`, and any scripts inside a skill should be Python or Node, not bash.
+
+## One-time setup (each person)
+
+Everyone needs Node.js 24, Python 3 and [uv](https://docs.astral.sh/uv/). On Mac/Linux
+the Python command is `python3`; on Windows it is `python` (or `py`).
+
+**Mac / Linux:** `python3 scripts/setup-ai.py`, then `python3 scripts/sync-mcp.py`.
+
+**Windows:**
+
+1. Turn on Developer Mode (Settings > System > For developers).
+2. Run `git config --global core.symlinks true`.
+3. Clone the repo after steps 1 and 2. If you cloned earlier, delete `.claude/skills`
+   and run `git checkout -- .claude/skills`.
+4. Check: `dir .claude` should list `skills` as `<SYMLINKD>`. If it is a small file,
+   Claude Code will not see the shared skills.
+
+(Whoever creates this setup the first time runs `python3 scripts/setup-ai.py` on a
+Mac/Linux machine or a Windows machine with Developer Mode, then `git add`s everything
+including `.claude/skills`. Git stores it as a symlink.)
+
+## MCP servers
+
+All shared servers live in `.ai/mcp.servers.json`.
+
+| Server       | What it reaches                                      | Claude Code | Cursor    | Codex     |
+| ------------ | ---------------------------------------------------- | ----------- | --------- | --------- |
+| `playwright` | A local browser; pinned to `@playwright/mcp@0.0.86`  | generated   | generated | generated |
+| `vercel`     | Your Vercel account                                  | generated   | generated | generated |
+| `supabase`   | Only the dev project, read-only                      | generated   | generated | generated |
+
+Keep MCP package versions pinned. Bump them in a PR so the whole team moves together and
+the change gets reviewed. The Supabase URL is scoped with `project_ref` and
+`read_only=true`: agents can inspect the schema, query data, read logs and generate
+types, but every schema change goes through `supabase/migrations/` (see
+`docs/architecture.md`). Never add the production project here.
+
+**Open Design is intentionally not in this repo.** Codex users add the Open Design plugin
+themselves through ChatGPT; everyone else uses the Open Design desktop app. Nothing to
+configure here.
+
+First-use steps per person:
+
+- **Vercel** uses OAuth. Claude Code: run `/mcp`, pick `vercel`, authenticate.
+  Cursor: click "Needs login" next to the server. Codex: run `codex mcp login vercel`.
+- **Supabase** uses OAuth with your own Supabase account, which must be a member of the
+  team's Supabase org. No access token goes in the repo. Claude Code: run `/mcp`, pick
+  `supabase`, authenticate. Cursor: click "Needs login" next to the server. Codex: run
+  `codex mcp login supabase`. The `supabase` and `supabase-postgres-best-practices`
+  skills are in `.agents/skills/`.
+- **Claude Code** asks for approval the first time it sees project-scoped servers in `.mcp.json`.
+- **Codex** only reads a project's `.codex/config.toml` for projects you have marked as trusted.
+
+`playwright` is launched through a small `node -e ...` launcher (visible in the generated
+files). It exists because `npx` cannot be spawned directly on native Windows, and
+wrapping it in `cmd /c` would break Mac. Don't "simplify" it away. Use `"wrap": true` for
+any new server launched through `npx` or another shim.
+
+If you previously installed Playwright, Vercel, or Supabase yourself (`claude mcp add ...`,
+`codex mcp add ...`, a Cursor plugin, or Cursor settings), you can leave it or remove your copy so the tool
+doesn't list the server twice.
+
+Never put secret values in `.ai/mcp.servers.json`. List the variable NAME in `env_vars`
+and have each person set it in their own environment.
+
+## Known quirks
+
+- Cursor may list a skill twice (it reads both `.agents/skills/` and `.claude/skills/`).
+- The Cursor CLI has had bugs with symlinked skills and project-level `.cursor/mcp.json`.
+- Claude Code reads `AGENTS.md` only through the `@AGENTS.md` import in `CLAUDE.md`.
+
+## CI
+
+`.github/workflows/ci.yml` runs on every PR and push to `main`. Its jobs:
+
+- `ai-config`: MCP configs match the source, `.claude/skills` is a committed symlink,
+  `.claude/settings.json` is valid JSON, and `CLAUDE.md` contains only `@AGENTS.md`.
+- `wire-config`: every job in `ci.yml` is listed in `ci-passed.needs`, and no other
+  workflow runs on pull requests (`uv run scripts/check-ci-wiring.py`).
+- `web`, `api`, `db`: lint, typecheck, format, tests and build for each part of the app;
+  `db` applies all migrations to a throwaway Supabase.
+- `ci-passed`: succeeds only if every job above succeeded. The "Main PR Ruleset" requires
+  only this check, so a new job is enforced as soon as it is added to `needs`.
+
+Before pushing, the quick local checks are `python3 scripts/sync-mcp.py --check` and
+`uv run scripts/check-ci-wiring.py`.

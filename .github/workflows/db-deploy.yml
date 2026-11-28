@@ -1,0 +1,37 @@
+name: Deploy database migrations
+
+on:
+  push:
+    branches: [main]
+    paths: ["supabase/migrations/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-deploy
+  cancel-in-progress: false
+
+# Applies migrations merged into main to the dev Supabase project. The `dev`
+# environment only releases SUPABASE_DB_URL to workflows running on main.
+# Production gets its own job and environment before the pilot; see
+# docs/architecture.md.
+
+jobs:
+  deploy-dev:
+    runs-on: ubuntu-latest
+    environment: dev
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.4.0
+      - name: Pending migrations
+        run: supabase db push --remote="$SUPABASE_DB_URL" --dry-run
+      - name: Apply migrations
+        run: supabase db push --remote="$SUPABASE_DB_URL" --yes
+      - name: Migration history
+        run: supabase migration list --remote="$SUPABASE_DB_URL"
