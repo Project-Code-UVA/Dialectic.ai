@@ -160,5 +160,12 @@ and have each person set it in their own environment.
 - `ci-passed`: succeeds only if every job above succeeded. The "Main PR Ruleset" requires
   only this check, so a new job is enforced as soon as it is added to `needs`.
 
+Dependency updates come from Dependabot (`.github/dependabot.yml`): one weekly PR each
+for `web/`, `api/` and GitHub Actions with the minor and patch updates, a separate PR per
+major version, and security fixes as soon as they are published. They go through the same
+`ci-passed` gate and approval as any PR. Dependabot can't see the Supabase CLI version in
+the workflows or `@playwright/mcp` in `.ai/mcp.servers.json`; check those by hand every
+month or two (`npm view supabase version`, `npm view @playwright/mcp version`).
+
 Before pushing, the quick local checks are `python3 scripts/sync-mcp.py --check` and
 `uv run scripts/check-ci-wiring.py`.
