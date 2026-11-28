@@ -17,12 +17,13 @@ The easiest way: ask your AI to "use the add-shared-tool skill to add <thing>". 
 follows the steps in `.agents/skills/add-shared-tool/SKILL.md`. Then review the diff,
 commit the source change plus every generated file together on a branch, and open a PR.
 
-Skills installed from a public repo with `npx skills add <owner/repo>` are recorded in
-`skills-lock.json` (source and commit). Update them with `npx skills update --project`
-and review the diff like any other change: skills run with full agent permissions.
-`grill-me` (our merged version) and `add-shared-tool` (written for this repo) are
-intentionally not in the lock, so an update can never overwrite them. Updating
-`impeccable` re-adds a `metadata` block to its frontmatter; remove it again.
+Third-party skills are always installed with `npx skills add <owner/repo>`, which
+records their source, commit and hash in `skills-lock.json`. Never edit that file or
+the installed skill files by hand; `npx skills ls` shows any drift as "modified".
+Update them with `npx skills update --project` and review the diff like any other
+change: skills run with full agent permissions. Skills written for this repo, or forked
+and changed (`grill-me`, `add-shared-tool`), stay out of the lock so an update can
+never overwrite them.
 
 Plugins are different per tool:
 
