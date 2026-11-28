@@ -1,6 +1,20 @@
 {
   "version": 2,
   "skills": {
+    "emil-design-eng": {
+      "source": "emilkowalski/skills",
+      "commit": "0f2e23b32bb1265e84cff8d3e75785fec953fb1b",
+      "sourceType": "github",
+      "skillPath": "skills/emil-design-eng/SKILL.md",
+      "computedHash": "c84af87720ec2a8b4e6f273bb1e46ad8ea85ab0499436cf767f5b50c033118fb"
+    },
+    "impeccable": {
+      "source": "pbakaus/impeccable",
+      "commit": "ace7227cd04dafeb57b7f5076135d006f374165b",
+      "sourceType": "github",
+      "skillPath": ".agents/skills/impeccable/SKILL.md",
+      "computedHash": "1e75d6ac58c813ea27ca1c9de873829651fbc84d280a01835db8f3c400373d1c"
+    },
     "supabase": {
       "source": "supabase/agent-skills",
       "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
