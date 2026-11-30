@@ -14,8 +14,9 @@ conversations between two people.
    `npm install` and `npm run dev`.
 4. Backend: `cd api`, copy `.env.example` to `.env`, fill it in (Hani shares the team
    keys), then `uv sync` and `uv run uvicorn app.main:app --reload`.
-5. Open your AI tool in the repo root and log in to the `supabase` and `vercel` MCP
-   servers when it asks.
+5. Open your AI tool in the repo root and log in to the `supabase`, `vercel` and `render`
+   MCP servers when it asks. `vercel` and `render` show our project only to Hani until
+   those accounts are upgraded (see `docs/ai/README.md`).
 
 Rules for humans and agents: `AGENTS.md`. Architecture and roadmap:
 `docs/architecture.md`. AI tooling: `docs/ai/README.md`.

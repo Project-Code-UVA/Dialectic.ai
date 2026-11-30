@@ -15,6 +15,9 @@ Server fields in the source file:
     command    stdio only
     args       stdio only
     url        http only
+    oauth_client_ids
+               http only, optional; {target: client_id} for servers whose OAuth needs a
+               pre-registered public client ID per tool instead of dynamic registration
     env_vars   optional list of env var NAMES to pass through (never put values here)
     wrap       optional; true = run the command through a tiny Node launcher so the same
                committed config works on native Windows (where `npx` needs a shell) and Mac
@@ -61,7 +64,17 @@ def load_servers():
         for t in s.get("targets", ALL_TARGETS):
             if t not in ALL_TARGETS:
                 sys.exit(f"{name}: unknown target '{t}'")
+        if "oauth_client_ids" in s:
+            if s["type"] != "http":
+                sys.exit(f"{name}: oauth_client_ids is only for http servers")
+            for t in s["oauth_client_ids"]:
+                if t not in ALL_TARGETS:
+                    sys.exit(f"{name}: unknown target '{t}' in oauth_client_ids")
     return servers
+
+
+def oauth_client_id(s, target):
+    return s.get("oauth_client_ids", {}).get(target)
 
 
 def command_and_args(s):
@@ -72,7 +85,10 @@ def command_and_args(s):
 
 def claude_entry(s):
     if s["type"] == "http":
-        return {"type": "http", "url": s["url"]}
+        entry = {"type": "http", "url": s["url"]}
+        if client_id := oauth_client_id(s, "claude"):
+            entry["oauth"] = {"clientId": client_id}
+        return entry
     cmd, args = command_and_args(s)
     entry = {"type": "stdio", "command": cmd, "args": args}
     if s.get("env_vars"):
@@ -82,7 +98,10 @@ def claude_entry(s):
 
 def cursor_entry(s):
     if s["type"] == "http":
-        return {"url": s["url"]}
+        entry = {"url": s["url"]}
+        if client_id := oauth_client_id(s, "cursor"):
+            entry["auth"] = {"CLIENT_ID": client_id}
+        return entry
     cmd, args = command_and_args(s)
     entry = {"command": cmd, "args": args}
     if s.get("env_vars"):
@@ -114,6 +133,9 @@ def render_codex_block(servers):
         lines.append(f"[mcp_servers.{name}]")
         if s["type"] == "http":
             lines.append(f"url = {toml_str(s['url'])}")
+            if client_id := oauth_client_id(s, "codex"):
+                lines.append(f"[mcp_servers.{name}.oauth]")
+                lines.append(f"client_id = {toml_str(client_id)}")
         else:
             cmd, args = command_and_args(s)
             lines.append(f"command = {toml_str(cmd)}")

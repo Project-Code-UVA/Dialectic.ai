@@ -41,6 +41,8 @@ side the evidence supports. Web app first, mobile later.
  frontend variable must also be added in the Vercel project (tell Hani).
 - Never print, log, commit or paste API keys or `.env` contents. The team shares keys.
 - Never connect AI tools to the production database.
+- The Render MCP can write. Use it to read logs, metrics and deploys; ask before changing
+  environment variables (an update replaces the whole set), deploying or creating anything.
 - Read AI models from settings (`CLAIM_MODEL`, `ANALYSIS_MODEL`); never hardcode a provider.
 - Ask before adding a dependency, changing CI, or writing a migration that drops or
   rewrites data.
