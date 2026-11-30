@@ -45,6 +45,25 @@ which promotional credits may not cover; Amazon's Nova models are covered). Othe
 use the Gemini API. At alpha, compare candidate models on sample debates with
 `pydantic_evals` before settling.
 
+## Frontend hosting (Vercel)
+
+The Vercel project `dialectic-ai` builds `web/` (Root Directory `web`, Node.js 24).
+
+- Production: every push to `main` deploys to `https://dialectic-ai-zeta.vercel.app`.
+  (`dialectic-ai.vercel.app` belongs to someone else.)
+- Previews: every PR that changes `web/` gets its own URL ending in
+  `-dialectic1.vercel.app`. Vercel's PR check isn't part of `ci-passed`.
+- Environment variables: the three in `web/.env.example`, set in the Vercel dashboard for
+  Production and Preview. They are built into the site, so redeploy after changing one.
+- Render's `CORS_ORIGINS` allows the production URL. Previews can't call the API yet;
+  when the frontend starts calling it, add a pattern-based CORS setting for them.
+- Supabase Auth > URL Configuration: Site URL is the production URL; redirect URLs are
+  `http://localhost:3000/**`, the production URL with `/**`, and
+  `https://*-dialectic1.vercel.app/**` for previews.
+- Plan: Hobby, Hani's account. It works because the repo is public: Hobby can't deploy
+  private organization repos. A Hobby team has one member, so teammates can open preview
+  links only while Vercel Authentication is off (Settings > Deployment Protection).
+
 ## Backend hosting (Render)
 
 FastAPI runs on Render as an always-running web service, defined in `render.yaml` at the

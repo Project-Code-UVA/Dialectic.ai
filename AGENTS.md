@@ -37,7 +37,8 @@ side the evidence supports. Web app first, mobile later.
   that is already on `main`.
 - `NEXT_PUBLIC_` variables ship to every browser: never put secrets in them. Secrets go in
   `api/.env`. Keep `web/.env.example` and `api/.env.example` listing every variable; a new
-  backend variable also goes in `render.yaml` `envVars` (secrets as `sync: false`).
+ backend variable also goes in `render.yaml` `envVars` (secrets as `sync: false`); a new
+ frontend variable must also be added in the Vercel project (tell Hani).
 - Never print, log, commit or paste API keys or `.env` contents. The team shares keys.
 - Never connect AI tools to the production database.
 - Read AI models from settings (`CLAIM_MODEL`, `ANALYSIS_MODEL`); never hardcode a provider.
