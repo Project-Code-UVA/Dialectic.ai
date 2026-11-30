@@ -115,6 +115,9 @@ MVP, alpha, pilot, beta, public release (web, then iOS and Android).
   for consistent local setup. Google sign-in and a custom email sender. Model evaluation.
   Render service on the Starter plan.
 - **Before the pilot:** create the production database (checklist below). Invite-only sign-ups.
+  Hide FastAPI's public API docs in production: `/docs`, `/redoc` and `/openapi.json` are
+  live on Render today. Pass `docs_url=None, redoc_url=None, openapi_url=None` to
+  `FastAPI(...)` when a production setting is on, so local dev keeps them.
 - **Beta:** `@virginia.edu` sign-ups.
 - **Public:** mobile apps, Sign in with Apple.
 
