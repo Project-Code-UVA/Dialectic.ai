@@ -63,7 +63,9 @@ WebSocket connections a live debate needs (browser audio in, claims and fact-che
   runs out. Switch to **Starter** ($7/month, always on) before the first outside testers,
   because a sleeping server would stall a live debate.
 - The account is Hani's. Developers run the API locally; the Render service is the shared
-  deployed copy.
+  deployed copy. A free (Hobby) Render workspace allows one member, so teammates can't
+  be invited (and so can't use a Render MCP) until it is upgraded to Pro ($25/month flat,
+  unlimited members). Upgrade at alpha, together with Starter.
 
 ## Accounts and keys
 
@@ -113,7 +115,8 @@ MVP, alpha, pilot, beta, public release (web, then iOS and Android).
   project; schema changes are tested by CI.
 - **Alpha:** add Docker: a local Supabase per developer (`supabase start`) and containers
   for consistent local setup. Google sign-in and a custom email sender. Model evaluation.
-  Render service on the Starter plan.
+  Render service on the Starter plan, workspace on Pro, then add the shared Render MCP
+  (see `docs/ai/README.md`).
 - **Before the pilot:** create the production database (checklist below). Invite-only sign-ups.
   Hide FastAPI's public API docs in production: `/docs`, `/redoc` and `/openapi.json` are
   live on Render today. Pass `docs_url=None, redoc_url=None, openapi_url=None` to

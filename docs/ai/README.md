@@ -113,6 +113,22 @@ the change gets reviewed. The Supabase URL is scoped with `project_ref` and
 types, but every schema change goes through `supabase/migrations/` (see
 `docs/architecture.md`). Never add the production project here.
 
+**Render MCP is intentionally not in this repo yet.** Two reasons:
+
+- A free Render workspace has one member (Hani), so nobody else could log in to it.
+  Revisit when the workspace moves to Pro at alpha.
+- Unlike the read-only Supabase server, it can write: it updates environment variables
+  (replacing the whole set), triggers deploys and creates services or databases. Its
+  OAuth server has no dynamic client registration, so a plain URL entry in
+  `.ai/mcp.servers.json` won't work. Claude Code and Cursor use Render's official plugin
+  (`/plugin install render@claude-plugins-official`, `/add-plugin render`) and Codex needs
+  `codex mcp add render --url https://mcp.render.com/mcp --oauth-client-id codex`.
+  `scripts/sync-mcp.py` can't emit that Codex setting today.
+
+Until then Hani can install Render's official plugin for himself (not committed). When
+adding it for the team, use the `add-shared-tool` skill; the Claude plugin route
+(`.claude/settings.json`) fits, and Codex and Cursor stay per person.
+
 **Open Design is intentionally not in this repo.** Codex users add the Open Design plugin
 themselves through ChatGPT; everyone else uses the Open Design desktop app. Nothing to
 configure here.
