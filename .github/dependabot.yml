@@ -15,6 +15,11 @@ updates:
       # Must match the Node 24 runtime.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # typescript-eslint (used by eslint-config-next) doesn't support TypeScript 7 yet;
+      # lint fails with "typescript-eslint does not support TS 7.0". Remove this once
+      # `npm view typescript-eslint peerDependencies` allows typescript 7.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: uv
     directory: /api
