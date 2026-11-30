@@ -16,7 +16,10 @@ generated files by hand (`.mcp.json`, `.cursor/mcp.json`, the generated block in
      arguments the vendor documents (e.g. `npx -y <package>` becomes `"command": "npx",
      "args": ["-y", "<package>"]`). Add `"wrap": true` when the command is `npx` or
      another shim so it also works on native Windows.
-   - `"type": "http"` (remote server) needs `url`.
+   - `"type": "http"` (remote server) needs `url`. If its OAuth has no dynamic client
+     registration and the vendor documents a public client ID per tool, add
+     `"oauth_client_ids": {"claude": "...", "cursor": "...", "codex": "..."}` (see the
+     `render` entry). Never add a client secret.
    - Never write secrets. List variable NAMES in `env_vars`; each person sets them in
      their own environment, and tell the user which variables to set.
    - To skip a tool, set `"targets"`, e.g. `["claude", "cursor"]`.

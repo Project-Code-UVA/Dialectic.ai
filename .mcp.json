@@ -19,6 +19,13 @@
     "supabase": {
       "type": "http",
       "url": "https://mcp.supabase.com/mcp?project_ref=gpfgnpnzwwdwcfbdrqcw&read_only=true"
+    },
+    "render": {
+      "type": "http",
+      "url": "https://mcp.render.com/mcp",
+      "oauth": {
+        "clientId": "claude"
+      }
     }
   }
 }

@@ -106,6 +106,18 @@ All shared servers live in `.ai/mcp.servers.json`.
 | `playwright` | A local browser; pinned to `@playwright/mcp@0.0.86`  | generated   | generated | generated |
 | `vercel`     | Your Vercel account                                  | generated   | generated | generated |
 | `supabase`   | Only the dev project, read-only                      | generated   | generated | generated |
+| `render`     | Your Render workspace; can read and write            | generated   | generated | generated |
+
+**`vercel` and `render` only work fully for Hani for now.** Both team accounts are on free
+plans that allow one member, so teammates' logins succeed but show their own (empty)
+accounts, not our project. Until the plans change, teammates get Vercel's documentation
+search from `vercel` and nothing useful from `render`; the Vercel comment on each PR still
+shows its build. To change that:
+
+- Render: upgrade the workspace to Pro ($25/month flat, unlimited members), planned for
+  alpha, then invite everyone.
+- Vercel: upgrade the team to Pro ($20/month). Viewer seats are free and give read-only
+  access to deployments; each extra Developer seat is $20/month.
 
 Keep MCP package versions pinned. Bump them in a PR so the whole team moves together and
 the change gets reviewed. The Supabase URL is scoped with `project_ref` and
@@ -113,21 +125,18 @@ the change gets reviewed. The Supabase URL is scoped with `project_ref` and
 types, but every schema change goes through `supabase/migrations/` (see
 `docs/architecture.md`). Never add the production project here.
 
-**Render MCP is intentionally not in this repo yet.** Two reasons:
+Unlike the read-only Supabase server, `render` can write: it can update a service's
+environment variables (replacing the whole set), trigger deploys and create services or
+databases. It can't delete anything. Use it to read logs, metrics and deploy status, and
+make a change only when you mean to.
 
-- A free Render workspace has one member (Hani), so nobody else could log in to it.
-  Revisit when the workspace moves to Pro at alpha.
-- Unlike the read-only Supabase server, it can write: it updates environment variables
-  (replacing the whole set), triggers deploys and creates services or databases. Its
-  OAuth server has no dynamic client registration, so a plain URL entry in
-  `.ai/mcp.servers.json` won't work. Claude Code and Cursor use Render's official plugin
-  (`/plugin install render@claude-plugins-official`, `/add-plugin render`) and Codex needs
-  `codex mcp add render --url https://mcp.render.com/mcp --oauth-client-id codex`.
-  `scripts/sync-mcp.py` can't emit that Codex setting today.
-
-Until then Hani can install Render's official plugin for himself (not committed). When
-adding it for the team, use the `add-shared-tool` skill; the Claude plugin route
-(`.claude/settings.json`) fits, and Codex and Cursor stay per person.
+Render's OAuth has no dynamic client registration, so the entry uses `oauth_client_ids`:
+the public client ID Render registered for each tool (`claude`, `cursor`, `codex`), the
+same ones its official plugins use. They are not secrets. We use this instead of Render's
+Claude Code plugin because that plugin's hook is a bash script, which fails on Windows.
+Five of Render's skills (`render-blueprints`, `render-debug`, `render-env-vars`,
+`render-monitor`, `render-web-services`) are installed from `render-oss/skills` and
+tracked in `skills-lock.json`.
 
 **Open Design is intentionally not in this repo.** Codex users add the Open Design plugin
 themselves through ChatGPT; everyone else uses the Open Design desktop app. Nothing to
@@ -142,6 +151,10 @@ First-use steps per person:
   `supabase`, authenticate. Cursor: click "Needs login" next to the server. Codex: run
   `codex mcp login supabase`. The `supabase` and `supabase-postgres-best-practices`
   skills are in `.agents/skills/`.
+- **Render** uses OAuth with your own Render account (see the plan note above). Claude
+  Code: run `/mcp`, pick `render`, authenticate. Cursor: click "Needs login" next to the
+  server. Codex: run `codex mcp login render`. Then tell the agent "Set my Render
+  workspace to <workspace name>"; it asks for this once per session.
 - **Claude Code** asks for approval the first time it sees project-scoped servers in `.mcp.json`.
 - **Codex** only reads a project's `.codex/config.toml` for projects you have marked as trusted.
 
@@ -150,12 +163,14 @@ files). It exists because `npx` cannot be spawned directly on native Windows, an
 wrapping it in `cmd /c` would break Mac. Don't "simplify" it away. Use `"wrap": true` for
 any new server launched through `npx` or another shim.
 
-If you previously installed Playwright, Vercel, or Supabase yourself (`claude mcp add ...`,
-`codex mcp add ...`, a Cursor plugin, or Cursor settings), you can leave it or remove your copy so the tool
-doesn't list the server twice.
+If you previously installed Playwright, Vercel, Supabase or Render yourself
+(`claude mcp add ...`, `codex mcp add ...`, a Claude Code or Cursor plugin, or Cursor
+settings), remove your copy so the tool doesn't list the server twice. Render's own
+plugins also bring their own copies of the Render skills.
 
 Never put secret values in `.ai/mcp.servers.json`. List the variable NAME in `env_vars`
-and have each person set it in their own environment.
+and have each person set it in their own environment. For a remote server whose OAuth
+needs a pre-registered public client ID (like Render), set `oauth_client_ids` per tool.
 
 ## Known quirks
 

@@ -14,4 +14,9 @@ url = "https://mcp.vercel.com"
 
 [mcp_servers.supabase]
 url = "https://mcp.supabase.com/mcp?project_ref=gpfgnpnzwwdwcfbdrqcw&read_only=true"
+
+[mcp_servers.render]
+url = "https://mcp.render.com/mcp"
+[mcp_servers.render.oauth]
+client_id = "codex"
 # <<< END generated MCP servers <<<

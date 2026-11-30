@@ -16,6 +16,12 @@
     },
     "supabase": {
       "url": "https://mcp.supabase.com/mcp?project_ref=gpfgnpnzwwdwcfbdrqcw&read_only=true"
+    },
+    "render": {
+      "url": "https://mcp.render.com/mcp",
+      "auth": {
+        "CLIENT_ID": "cursor"
+      }
     }
   }
 }
