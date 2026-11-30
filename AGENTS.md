@@ -36,7 +36,8 @@ side the evidence supports. Web app first, mobile later.
   database directly (the Supabase MCP is read-only on purpose) and never edit a migration
   that is already on `main`.
 - `NEXT_PUBLIC_` variables ship to every browser: never put secrets in them. Secrets go in
-  `api/.env`. Keep `web/.env.example` and `api/.env.example` listing every variable.
+  `api/.env`. Keep `web/.env.example` and `api/.env.example` listing every variable; a new
+  backend variable also goes in `render.yaml` `envVars` (secrets as `sync: false`).
 - Never print, log, commit or paste API keys or `.env` contents. The team shares keys.
 - Never connect AI tools to the production database.
 - Read AI models from settings (`CLAIM_MODEL`, `ANALYSIS_MODEL`); never hardcode a provider.

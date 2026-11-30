@@ -96,6 +96,17 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest
+      # Starts the server with the same command as render.yaml, so a broken start
+      # command or import error fails here instead of in a Render deploy.
+      - name: Server starts and answers /health
+        run: |
+          uv run --no-sync uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          for i in $(seq 1 20); do
+            curl -fsS http://127.0.0.1:8000/health && exit 0
+            sleep 1
+          done
+          echo "::error::API did not answer /health within 20 seconds"
+          exit 1
 
   # Applies every migration to a throwaway local Supabase on the runner. Uses no
   # secrets and never touches a hosted project.
