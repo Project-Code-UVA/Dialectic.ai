@@ -1,0 +1,44 @@
+# Render Blueprint for the FastAPI backend. Render reads this file from the repo root.
+# Secret values are never stored here: `sync: false` makes Render prompt for each one
+# in its dashboard. Keep envVars in step with api/.env.example.
+services:
+  - type: web
+    name: dialectic-api
+    runtime: python
+    plan: free
+    # Same region as the Supabase database (AWS us-east-1) and Vercel's default.
+    region: virginia
+    rootDir: api
+    buildCommand: uv sync --locked --no-dev
+    # --no-sync: the build already installed everything; don't reinstall on each start.
+    startCommand: uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    # Deploy a commit on main only after its GitHub checks pass.
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - api/**
+    envVars:
+      # Render reads .python-version only from the repo root; ours lives in api/.
+      - key: PYTHON_VERSION
+        value: "3.14.10"
+      - key: CORS_ORIGINS
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: AWS_REGION
+        value: us-east-1
+      - key: AWS_BEARER_TOKEN_BEDROCK
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: CLAIM_MODEL
+        sync: false
+      - key: ANALYSIS_MODEL
+        sync: false
+      - key: ASSEMBLYAI_API_KEY
+        sync: false
+      - key: EXA_API_KEY
+        sync: false

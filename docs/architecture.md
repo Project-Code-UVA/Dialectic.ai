@@ -45,6 +45,26 @@ which promotional credits may not cover; Amazon's Nova models are covered). Othe
 use the Gemini API. At alpha, compare candidate models on sample debates with
 `pydantic_evals` before settling.
 
+## Backend hosting (Render)
+
+FastAPI runs on Render as an always-running web service, defined in `render.yaml` at the
+repo root. Vercel can't host it: its functions are short-lived and can't hold the long
+WebSocket connections a live debate needs (browser audio in, claims and fact-checks out).
+
+- Render builds from `api/` with `uv sync --locked --no-dev` and starts the same uvicorn
+  command the CI `api` job tests. It checks `/health` before sending traffic to a new
+  deploy.
+- It deploys a commit on `main` only after that commit's GitHub checks pass, and only
+  when files under `api/` changed. Region: Virginia, next to Supabase.
+- Secrets are entered once in the Render dashboard (`sync: false` in `render.yaml`).
+  `CORS_ORIGINS` lists the frontend URLs allowed to call the API.
+- Plan: **Free** until alpha. It sleeps after 15 minutes without traffic and takes about a
+  minute to wake. 750 free hours a month is more than one service can use, so it never
+  runs out. Switch to **Starter** ($7/month, always on) before the first outside testers,
+  because a sleeping server would stall a live debate.
+- The account is Hani's. Developers run the API locally; the Render service is the shared
+  deployed copy.
+
 ## Accounts and keys
 
 - AWS: one account owned by Hani. Each developer gets their own IAM user and Bedrock API
@@ -93,7 +113,11 @@ MVP, alpha, pilot, beta, public release (web, then iOS and Android).
   project; schema changes are tested by CI.
 - **Alpha:** add Docker: a local Supabase per developer (`supabase start`) and containers
   for consistent local setup. Google sign-in and a custom email sender. Model evaluation.
+  Render service on the Starter plan.
 - **Before the pilot:** create the production database (checklist below). Invite-only sign-ups.
+  Hide FastAPI's public API docs in production: `/docs`, `/redoc` and `/openapi.json` are
+  live on Render today. Pass `docs_url=None, redoc_url=None, openapi_url=None` to
+  `FastAPI(...)` when a production setting is on, so local dev keeps them.
 - **Beta:** `@virginia.edu` sign-ups.
 - **Public:** mobile apps, Sign in with Apple.
 

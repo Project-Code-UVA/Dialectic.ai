@@ -8,6 +8,9 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    # Comma-separated browser origins allowed to call the API, e.g. the Vercel URL.
+    cors_origins: str = "http://localhost:3000"
+
     database_url: str | None = None
     supabase_url: str | None = None
 
