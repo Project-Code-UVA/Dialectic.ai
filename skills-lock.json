@@ -1,68 +1,75 @@
 {
-  "version": 2,
   "skills": {
-    "emil-design-eng": {
+    "break-ui": {
+      "commit": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
+      "computedHash": "f089f3663e197fb4e106249df70e815a96e3236520a2e1c0919d1694816baca8",
+      "skillPath": "skills/break-ui/SKILL.md",
       "source": "emilkowalski/skills",
+      "sourceType": "github"
+    },
+    "emil-design-eng": {
       "commit": "0f2e23b32bb1265e84cff8d3e75785fec953fb1b",
-      "sourceType": "github",
+      "computedHash": "c84af87720ec2a8b4e6f273bb1e46ad8ea85ab0499436cf767f5b50c033118fb",
       "skillPath": "skills/emil-design-eng/SKILL.md",
-      "computedHash": "c84af87720ec2a8b4e6f273bb1e46ad8ea85ab0499436cf767f5b50c033118fb"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "impeccable": {
-      "source": "pbakaus/impeccable",
       "commit": "ace7227cd04dafeb57b7f5076135d006f374165b",
-      "sourceType": "github",
+      "computedHash": "1e75d6ac58c813ea27ca1c9de873829651fbc84d280a01835db8f3c400373d1c",
       "skillPath": ".agents/skills/impeccable/SKILL.md",
-      "computedHash": "1e75d6ac58c813ea27ca1c9de873829651fbc84d280a01835db8f3c400373d1c"
+      "source": "pbakaus/impeccable",
+      "sourceType": "github"
     },
     "render-blueprints": {
-      "source": "render-oss/skills",
       "commit": "841f4e3f857f85c86719ca392aecd3a29c7df164",
-      "sourceType": "github",
+      "computedHash": "711d03083f77a855e5916a97082b074adece12ce0e28de2933707fa8d6ef5757",
       "skillPath": "skills/render-blueprints/SKILL.md",
-      "computedHash": "711d03083f77a855e5916a97082b074adece12ce0e28de2933707fa8d6ef5757"
+      "source": "render-oss/skills",
+      "sourceType": "github"
     },
     "render-debug": {
-      "source": "render-oss/skills",
       "commit": "841f4e3f857f85c86719ca392aecd3a29c7df164",
-      "sourceType": "github",
+      "computedHash": "d482d603724659d284d556ce2a8afcd5098bd90d8bde453f5a430933b3a5b10a",
       "skillPath": "skills/render-debug/SKILL.md",
-      "computedHash": "d482d603724659d284d556ce2a8afcd5098bd90d8bde453f5a430933b3a5b10a"
+      "source": "render-oss/skills",
+      "sourceType": "github"
     },
     "render-env-vars": {
-      "source": "render-oss/skills",
       "commit": "841f4e3f857f85c86719ca392aecd3a29c7df164",
-      "sourceType": "github",
+      "computedHash": "7fb2d829c515a2393c917e938d00c867ad69781fce9d1cafc620dae4a8fd5e61",
       "skillPath": "skills/render-env-vars/SKILL.md",
-      "computedHash": "7fb2d829c515a2393c917e938d00c867ad69781fce9d1cafc620dae4a8fd5e61"
+      "source": "render-oss/skills",
+      "sourceType": "github"
     },
     "render-monitor": {
-      "source": "render-oss/skills",
       "commit": "841f4e3f857f85c86719ca392aecd3a29c7df164",
-      "sourceType": "github",
+      "computedHash": "d27fe37bc77a08eff581a7a6331d5b6d5402e9baba68977b8f6dbc075fc36886",
       "skillPath": "skills/render-monitor/SKILL.md",
-      "computedHash": "d27fe37bc77a08eff581a7a6331d5b6d5402e9baba68977b8f6dbc075fc36886"
+      "source": "render-oss/skills",
+      "sourceType": "github"
     },
     "render-web-services": {
-      "source": "render-oss/skills",
       "commit": "841f4e3f857f85c86719ca392aecd3a29c7df164",
-      "sourceType": "github",
+      "computedHash": "1ce3cb317b3749be9c2ff70b46361c1a74b801ff11e755c54632edec599e6978",
       "skillPath": "skills/render-web-services/SKILL.md",
-      "computedHash": "1ce3cb317b3749be9c2ff70b46361c1a74b801ff11e755c54632edec599e6978"
+      "source": "render-oss/skills",
+      "sourceType": "github"
     },
     "supabase": {
-      "source": "supabase/agent-skills",
       "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
-      "sourceType": "github",
+      "computedHash": "2fbff32fd63b7d31585cacf0ed43e5bf8d05dd20d6c0c751d256cb967a00eec1",
       "skillPath": "skills/supabase/SKILL.md",
-      "computedHash": "2fbff32fd63b7d31585cacf0ed43e5bf8d05dd20d6c0c751d256cb967a00eec1"
+      "source": "supabase/agent-skills",
+      "sourceType": "github"
     },
     "supabase-postgres-best-practices": {
-      "source": "supabase/agent-skills",
       "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
-      "sourceType": "github",
+      "computedHash": "3eb972c2d7c818e544e35cc33ea8d7147d4d78ae08142ef40037b0fbac7a2505",
       "skillPath": "skills/supabase-postgres-best-practices/SKILL.md",
-      "computedHash": "3eb972c2d7c818e544e35cc33ea8d7147d4d78ae08142ef40037b0fbac7a2505"
+      "source": "supabase/agent-skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }
