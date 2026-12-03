@@ -26,3 +26,4 @@ Rules for humans and agents: `AGENTS.md`. Architecture and roadmap:
 - Michael Zhang
 - Samhith Sarva
 - Medhansh Verma
+- Samanvi Thirunagar
