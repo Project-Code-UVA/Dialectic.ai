@@ -14,7 +14,7 @@ Two friends can ask who made the stronger case. Two roommates can ask what they 
 
 ### How to use this specification
 
-- The December [revised PRD](https://chatgpt.com/library?file_id=libfile_dc31fc36f1788191a43c984ce5a679ee&account_id=personal) sets product intent and delivery order. The [Dialectic Debate App Prototype](https://open-design.app/artifact/84d7ca14-d6c0-452d-b5a3-b48bd673df37/a7fd6f40-aae4-447f-8084-fc35fdf5f3cf) shows the full experience. The walkthrough screen names below help designers, developers and reviewers find the same example.
+- Use the delivery sequence and acceptance criteria in this file to plan and test each release. The walkthrough-to-test map pairs screen names from the [Dialectic Debate App Prototype](https://open-design.app/artifact/84d7ca14-d6c0-452d-b5a3-b48bd673df37/a7fd6f40-aae4-447f-8084-fc35fdf5f3cf) with the corresponding requirement IDs.
 - Release labels describe target behavior, not implementation status. The prototype uses fixtures. A fixture name, sample score, countdown, toast or enabled button is not proof of a backend operation. Prototype screen paths are reference points, not required production URLs.
 - Requirement IDs identify user-observable slices and stay with their issues and tests. Use the dependencies below to split work. The [repository rules](../AGENTS.md) govern code changes and the [architecture and rollout notes](architecture.md) govern infrastructure. Product decisions still needed are listed at the end.
 
