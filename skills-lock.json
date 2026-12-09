@@ -28,6 +28,13 @@
       "source": "pbakaus/impeccable",
       "sourceType": "github"
     },
+    "mobile-agent-testers": {
+      "commit": "305b6f0451c635e3b4dbe044df8557576e9b668a",
+      "computedHash": "ad8c112c818ee6b2d0c4b3d727f1774487b0e4c6fe6c94e2329cd1cafd3d5a86",
+      "skillPath": "skills/mobile-agent-testers/SKILL.md",
+      "source": "pierridotite/mobile-agent-testers",
+      "sourceType": "github"
+    },
     "render-blueprints": {
       "commit": "841f4e3f857f85c86719ca392aecd3a29c7df164",
       "computedHash": "711d03083f77a855e5916a97082b074adece12ce0e28de2933707fa8d6ef5757",
