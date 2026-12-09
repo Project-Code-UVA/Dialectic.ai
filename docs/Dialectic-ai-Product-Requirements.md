@@ -3,14 +3,14 @@
 **Engineering edition · December 2026**  
 **Product owner:** Hani Moudarres, Project Code
 
-Two friends can ask who made the stronger case. Two roommates can ask what they actually agree on. A debate team can ask which exchange decided a practice round. Those questions use some of the same speech and evidence, but each promises a different result.
+Two friends can ask who made the stronger case. Two roommates can ask what they actually agree on. Those questions use some of the same speech and evidence, but each promises a different result. Alpha and the invite pilot build only these two everyday modes. Competitive debate serves a different market, so it is deferred until a go/no-go decision after the pilot.
 
 | Home mode | What users do | What the app returns | First release |
 |---|---|---|---|
 | Friendly debate (“Judge our debate”) | Two people agree on a question and take sides. Both see live fact-checks. | A verdict, two scores out of 100 and the reasoning behind the call. | MVP |
 | Conflict resolver (“Help us work this out”) | Two people discuss a topic. Both people see new points immediately. The listener gets a response prompt even if speech continues. | Common ground the listener agreed to, open points and evidence. No scores or winner. | MVP |
-| Competitive debate | Debaters run a formal, timed practice round without AI assistance during the round. | A ballot on the in-round record, a winning side and independent speaker points. | Alpha, beginning with Lincoln–Douglas |
-| Study **within Competitive** | One learner researches either side, saves sources and practices a response. | A private case file and qualitative feedback on repeatable drills. | UVA Beta |
+| Competitive debate | Debaters run a formal, timed practice round without AI assistance during the round. | A ballot on the in-round record, a winning side and independent speaker points. | Deferred: go/no-go after the pilot |
+| Study **within Competitive** | One learner researches either side, saves sources and practices a response. | A private case file and qualitative feedback on repeatable drills. | Deferred with Competitive |
 
 ### How to use this specification
 
@@ -23,10 +23,17 @@ Two friends can ask who made the stronger case. Two roommates can ask what they 
 | Milestone | Who can use it | What to deliver or validate |
 |---|---|---|
 | Internal MVP | Six developers, English, one shared phone or laptop, two seats | A real Friendly or Resolver session from separate consent through transcript, evidence, mode-specific outcome, saved analysis, PDF/text export, export to a guest by email and in-app delivery to another account. Email one-time-code sign-in. |
-| Alpha | Team, selected testers, debaters and coaches | Lincoln–Douglas (LD), format timers and ballot. Add live common ground, shared text context, persistent resume, report links that the sender can turn off (account-bound or read-only for guests), and Google sign-in. |
-| Invite pilot | Five pairs in an isolated production environment | Observe complete personal and academic sessions. Validate consent, recovery, deletion, spending limits and whether both people understand the result. |
-| UVA Beta | Eligible UVA-email accounts | Study, authorized ballot import, shared redacted context, follow-up and coach review. Full Public Forum (PF) depends on reliable four-speaker capture. |
-| Public and later | Broader web audience, then native iOS and Android | Sign in with Apple for public mobile. Policy, other circuits, direct private-ballot sync and additional study tools have separate readiness criteria. |
+| Alpha | Team and selected testers of Friendly and Resolver | Friendly and Resolver only. Competitive is not built. Add live common ground, shared text context, persistent resume, report links that the sender can turn off (account-bound or read-only for guests), and Google sign-in. |
+| Invite pilot | Five pairs in an isolated production environment, including professional debaters | Observe complete Friendly and Resolver sessions from personal and debater pairs. Debaters test the two built modes, not Competitive. Validate consent, recovery, deletion, spending limits and whether both people understand the result. Collect the debaters' view on adding Competitive (see below). |
+| Competitive decision and fixes | Product owner and team | Decide go or no-go on Competitive from the pilot (see [Competitive mode decision](#competitive-mode-decision-after-the-pilot)). Fix what the pilot found before UVA Beta. |
+| UVA Beta | Eligible UVA-email accounts | Friendly and Resolver with shared redacted context and Resolver follow-up. Competitive, Study, ballot import and coach review join a later milestone only after a go decision. |
+| Public and later | Broader web audience, then native iOS and Android | Sign in with Apple for public mobile. If Competitive gets a go: LD, then PF once four-speaker capture is reliable, then Policy, other circuits, direct private-ballot sync and additional study tools, each with separate readiness criteria. |
+
+### Competitive mode decision after the pilot
+
+Competitive debate (RND-01, RND-02), Study (STU-01 to STU-03) and their report, History, account and test items stay in this file as a deferred specification. Do not build them, and do not plan issues for them, before a go decision. The app hides Competitive and Study entirely: no sign-up goal, Home entry or “coming soon” card. The prototype still shows these screens. They are out of scope until the decision.
+
+During the pilot, ask at least three professional debaters, after they have used Friendly and Resolver, whether adding Competitive mode makes sense for this product. **Go** requires at least two of three to agree. A go places Competitive, starting with Lincoln–Douglas (LD), in a milestone after UVA Beta, together with its rule-ownership decision. A **no-go** removes the deferred sections from this file.
 
 ## Domain language and invariants
 
@@ -38,9 +45,9 @@ These are product relationships. Table names, APIs, event transports and compone
 | Capture | A session has a mode, participants and an ordered sequence of timestamped turns. A turn has a stable identity, a speaker attribution and a finalization state. Raw audio and the full transcript exist only until the session's analysis is final. | A repeated delivery updates the same turn. A speaker correction preserves its words, time and references. Once the analysis is final, no audio or full transcript remains. |
 | Evidence | A claim refers to the turn and wording that raised it. A finding records a check of that wording against source passages. | A new claim version may require a new finding. A source can contradict a factual statement without settling anyone’s preference. |
 | Resolution | A point has a raiser, listener, response history and optionally a checked claim. Its wording is the raiser's own words, with only filler removed. An agreement records the listener's Agree against that wording. | Silence, a timeout or an AI suggestion cannot record an Agree. Cleanup cannot change a point's meaning. |
-| Judging | Friendly uses a two-speaker scoring rubric. A competitive round adds sides, format version, speech phases, prep banks and a ballot. | A competitive side decision and an individual speaker score are separate. An outside source cannot decide the competitive ballot. |
+| Judging | Friendly uses a two-speaker scoring rubric. A competitive round (deferred) adds sides, format version, speech phases, prep banks and a ballot. | A competitive side decision and an individual speaker score are separate. An outside source cannot decide the competitive ballot. |
 | Reports and distribution | A report (the post-debate analysis) refers to its session, evidence, rubric versions and the quoted excerpts it relies on. It stays until its owner deletes it. A saved copy, hosted access grant and downloaded file have different lifetimes. | Regeneration and retries cannot duplicate a result, silently broaden a grant or revive a deleted report. |
-| Study | A private case file holds a resolution, cited passages and saved sources. A drill may reference a round exchange or an imported judge comment. | Keep the original judge wording, AI suggestions and learner attempts distinguishable. Coach access requires an explicit grant. |
+| Study (deferred) | A private case file holds a resolution, cited passages and saved sources. A drill may reference a round exchange or an imported judge comment. | Keep the original judge wording, AI suggestions and learner attempts distinguishable. Coach access requires an explicit grant. |
 
 ## Identity, capture and evidence
 
@@ -48,7 +55,7 @@ These are product relationships. Table names, APIs, event transports and compone
 
 **Story.** As a first-time host, I can choose what I want to do and start with someone who has no account.
 
-- Sign-up collects one or more goals, display name and speaker color. Home opens on the first chosen available mode. A returning user can switch modes directly. Each mode explains its outcome and offers a start action. Study opens inside Competitive with a way back.
+- Sign-up collects one or more goals, display name and speaker color. Home opens on the first chosen available mode. A returning user can switch modes directly. Each mode explains its outcome and offers a start action. Until a go decision, only Friendly and Resolver are available; Competitive and Study do not appear. If they ship, Study opens inside Competitive with a way back.
 - Home, History and Account are persistent destinations outside the focused live flows. Back or dismiss returns to the originating mode. A guest can consent under a name or alias without creating an account.
 - Account lets the host preview and edit their display name. Apply the same 20-character limit and whitespace normalization on setup, edit, saved input and API writes. Accept accented and non-Latin names. Preserve stable participant IDs when a name changes. Use the new name in the host’s views without reassigning past quotes or points.
 - Check at 360 px and on desktop with keyboard and pointer. Users can enlarge text, reach primary controls, inspect full names and return from a sheet to its trigger. Pair color with names and evidence labels. Announce significant state changes, respect reduced motion and support system/light/dark appearance.
@@ -59,7 +66,7 @@ These are product relationships. Table names, APIs, event transports and compone
 
 - Show mode, topic, named seats, access, audio and transcript handling, and what is kept before capture. A guest consents on the shared device without an account. Each active person confirms separately. With one missing consent, denied microphone permission or a declined seat, audio never leaves the device. Offer a route back to setup.
 - On a shared phone, both people sit on the same side with the phone between them. The live view identifies who is speaking, listening status and Pause/Stop. Each person controls their own consent and Resolver responses. Desktop preserves those controls and the same information.
-- Changing participants or starting a rematch requires consent for the new session. A PF or Policy round with four seats needs four affirmative decisions. A team captain cannot consent for a teammate.
+- Changing participants or starting a rematch requires consent for the new session. If Competitive ships, a PF or Policy round with four seats needs four affirmative decisions. A team captain cannot consent for a teammate.
 
 ### CAP-02 · Capture, correct and recover a transcript — MVP
 
@@ -121,9 +128,11 @@ These are product relationships. Table names, APIs, event transports and compone
 - Either person can add or decline an attributed text note, including a guest on the same device. Show both parties the exact note and its visibility. Beta adds redacted document excerpts with a preview before inclusion.
 - Record its provenance as participant-provided. A private recollection remains attributed. Context unavailable to the other participant cannot influence a shared score or finding.
 
-## Competitive debate and Study
+## Competitive debate and Study (deferred)
 
-### RND-01 · Set up the round and run the clock — Alpha LD, Beta PF, later Policy
+Not built in Alpha or the pilot. These requirements apply only after a go decision (see [Competitive mode decision](#competitive-mode-decision-after-the-pilot)). Release labels below are the order within Competitive, not dates.
+
+### RND-01 · Set up the round and run the clock — Deferred: LD first, then PF, later Policy
 
 **Story.** As a practice pair or team, we can run a full round under our format’s rules and see whose turn it is.
 
@@ -140,7 +149,7 @@ These are product relationships. Table names, APIs, event transports and compone
 | Public Forum (2 vs 2) | Two constructives of 4, crossfire 3, two rebuttals of 4, crossfire 3, two summaries of 3, grand crossfire 3, two final focuses of 2 | 3 minutes per team |
 | Policy (2 vs 2) | Four 8-minute constructives, each followed by 3 minutes of cross-examination, then four 5-minute rebuttals in Neg/Aff/Neg/Aff order | Tournament-configurable |
 
-### RND-02 · Issue a ballot on the round record — Alpha LD, then each supported format
+### RND-02 · Issue a ballot on the round record — Deferred: LD first, then each supported format
 
 **Story.** As a debater, I can identify the decisive clash and see what I personally could improve, whichever side won.
 
@@ -173,12 +182,12 @@ These are product relationships. Table names, APIs, event transports and compone
 
 ## Reports, History and privacy
 
-### REP-01 · Inspect a complete post-debate analysis — MVP Friendly and Resolver, Alpha Competitive
+### REP-01 · Inspect a complete post-debate analysis — MVP Friendly and Resolver, Competitive if approved
 
 **Story.** As a participant, I can follow the result back to the relevant words and sources, then choose a useful next step.
 
 - From **The call**, **Recap** or **Ballot**, open the report for that actual session. Jump between summary, feedback, key moments, evidence and next steps. The full transcript is deleted when the analysis is final, so each key moment, claim, deciding exchange and response keeps the exact quoted words, speaker and time it relies on. Reopen a moment's quote and its evidence. An empty or partial section explains the available record.
-- Friendly shows both scores, deciding claims and feedback for each person. Resolver shows agreed and open points, response history and constructive suggestions for each person. Competitive shows the ballot, speaker points, decisive moments and suggested drills. It labels retrospective evidence separately. Expose only the sections the viewer is permitted to read.
+- Friendly shows both scores, deciding claims and feedback for each person. Resolver shows agreed and open points, response history and constructive suggestions for each person. If Competitive ships, it shows the ballot, speaker points, decisive moments and suggested drills. It labels retrospective evidence separately. Expose only the sections the viewer is permitted to read.
 - A participant can see strengths, areas to work on and a next action grounded in their own turns. A correction to an accepted turn or claim updates affected sections coherently. Saving a report twice keeps one result with its current version.
 
 ### HIS-01 · Find and manage previous debates — MVP, expanding with each mode
@@ -186,7 +195,7 @@ These are product relationships. Table names, APIs, event transports and compone
 **Story.** As a returning user, I can find a result I am allowed to see and tell what is still available.
 
 - Open History, search by topic, filter by available mode, open a session summary and inspect its accessible report, including a report received through Send. Cover empty history, no search matches, deleted copies and access loss. Back preserves the filter/search.
-- Show Friendly wins, win rate and recent scores. The full experience includes XP, levels, streaks and optional celebration. Resolver tracks confirmed and open points. Competitive tracks round wins, results by side and individual speaker points. Each summary uses only eligible records. An inconclusive result cannot count as a win. A duplicate completion cannot award XP twice.
+- Show Friendly wins, win rate and recent scores. The full experience includes XP, levels, streaks and optional celebration. Resolver tracks confirmed and open points. If Competitive ships, it tracks round wins, results by side and individual speaker points. Each summary uses only eligible records. An inconclusive result cannot count as a win. A duplicate completion cannot award XP twice.
 - Analyses have no automatic expiry: each stays in History until its owner deletes it. Deleting an entry makes its analysis, sources, export and sharing inaccessible to that owner through both UI and API. Deleting an account removes its history, private briefs and imported ballots. Explain before deletion that copies already sent or exported to others are not recalled.
 
 ### PRV-01 · Enforce data lifetimes — MVP
@@ -214,7 +223,7 @@ These are product relationships. Table names, APIs, event transports and compone
 
 **Story.** As the host, I can find account settings and control the app’s behavior during and after a conversation.
 
-- Account exposes edit name, privacy, recording policy, deletion, sign-out and Settings. Include judge feedback access when Study is available. Changing a personal default does not silently change a prior session’s agreement.
+- Account exposes edit name, privacy, recording policy, deletion, sign-out and Settings. Include judge feedback access if Study ships. Changing a personal default does not silently change a prior session’s agreement.
 - Support system/light/dark, optional haptic response prompts, keep-screen-awake while listening and Friendly celebration preference. If the device lacks haptics, the named visual prompt still works.
 - Support preferences for recap-ready and Friendly streak reminders. Respect opt-outs, suppress obsolete notifications after deletion, and avoid sensitive topic or transcript text in notifications.
 
@@ -233,7 +242,7 @@ These are product relationships. Table names, APIs, event transports and compone
 | API and persistence | Python, FastAPI and PydanticAI on Render. Authorize each product operation against the authenticated account, guest seat or scoped grant as applicable. Keep database access server-side. Use Supabase PostgreSQL, migrations and the repository’s RLS rules. |
 | Speech and time | AssemblyAI Streaming supplies partial/final words and diarization. Map provider labels to session seats, including unknown speakers. Define a single authoritative elapsed-time basis per clock so a reconnect or UI re-render cannot spend prep twice. |
 | Research and analysis | Exa retrieves candidate passages. Read `CLAIM_MODEL` and `ANALYSIS_MODEL` from configuration. Bedrock is preferred if credits cover the selected models, with Gemini as an alternative. Validate structured output and provenance before publication. Finalize the analysis before deleting the transcript, and keep the rubric version and quoted excerpts needed to explain the result. |
-| Operations | Vercel hosts web. Isolate production data before the invite pilot. Configure limits for session length, concurrent sessions, searches, retries and spend. Display thresholds before capture and a warning before cutoff. Benchmark an informal 15-minute session separately from a full formal round. |
+| Operations | Vercel hosts web. Isolate production data before the invite pilot. Configure limits for session length, concurrent sessions, searches, retries and spend. Display thresholds before capture and a warning before cutoff. Benchmark an informal 15-minute session. |
 
 **Session behavior to exercise end to end**
 
@@ -244,7 +253,7 @@ These are product relationships. Table names, APIs, event transports and compone
 | A Resolver point is detected during ongoing speech | A pause occurs before the configured deadline | Both people see the notification at detection. At the pause the listener sees the four choices and capture stops for selection. |
 | The speaker continues without a pause and source retrieval is still pending | The configured wait elapses for the first point in the queue | Open that point’s choices exactly once and suspend capture. A later source result updates the same card. |
 | A Resolver response is pending | The listener chooses Clarify twice due to a network retry | Record one response. Capture the follow-up after resumption. The point stays open until the listener agrees to a specific wording. |
-| A competitive round is in progress | A client requests a report or opens an evidence surface | Expose only authorized neutral round state. Both competitors remain unassisted until completion or explicitly ending for partial review. |
+| A competitive round is in progress (deferred) | A client requests a report or opens an evidence surface | Expose only authorized neutral round state. Both competitors remain unassisted until completion or explicitly ending for partial review. |
 | Results are generating | A correction or repeated finish event arrives | Honor the correction on the saved version. Delete the transcript only after the analysis is saved. Completion, stats, History and delivery remain consistent. |
 | An external service fails or a cap is reached | Participants request results | Preserve verified material. Identify missing turns, pending checks and affected conclusions. Provide an honest partial or inconclusive result. |
 
@@ -255,10 +264,10 @@ These are proposed team targets, not achieved metrics or promises of production 
 | Stage | Evidence to collect before advancing |
 |---|---|
 | MVP | Run 10 scripted two-speaker sessions across phone and laptop, covering declined consent, voice overlap, speaker correction, a private recollection, a contradicted fact, retrieval outage and early stop. Open a saved full report, inspect the generated PDF and text file for the agreed fields, then verify one delivery in the intended recipient’s History and denied access for an unrelated account. Verify that raw audio and the full transcript are gone after the analysis is final, and the analysis remains. Every published citation opens to its quoted passage. Zero fabricated citations, unconsented captures or lost acknowledged turns. Target p90 partial transcript ≤3 s from speech and p90 first high-priority finding ≤30 s from end of claim. |
-| Alpha | Label at least 50 claim opportunities. Target ≥90% reviewer agreement that published findings have support and ≥80% coverage of high-priority checkable claims. Review false contradictions. Two coaches review 10 LD rounds and the cited deciding exchange. Run name/order-swap checks on substantively identical arguments. |
-| Pilot | Invite five pairs across academic and personal use. Aim for at least four pairs to complete unaided and at least four pairs where both recognize their positions. Interview participants separately. Investigate surprise sharing, unexplained decisions and disputed agreements before expanding. Test transcript deletion and user deletion of analyses on the production configuration and set a spend limit from measured cost per session. |
-| UVA Beta | Review academic and personal cohorts independently. Count activation as completing a first session and opening its recap. Prior hypotheses for testing are ≥30% of activated academic pairs practicing again within 14 days and ≥25% of activated personal pairs revisiting an open point or starting a useful session within 30 days. Report raw counts and avoid interpreting rates before roughly 30 activated pairs per cohort. |
-| Later | Validate four-speaker attribution and consent across crossfires before full PF, then long sessions, specialist rule review and demand before Policy. Other university/professional circuits require their own approved presets. Review age-appropriate consent and sharing before onboarding minors. |
+| Alpha | Label at least 50 claim opportunities. Target ≥90% reviewer agreement that published findings have support and ≥80% coverage of high-priority checkable claims. Review false contradictions. Run name/order-swap checks on substantively identical Friendly arguments. Testers use only Friendly and Resolver. |
+| Pilot | Invite five pairs across personal use and professional debaters, using Friendly and Resolver only. Aim for at least four pairs to complete unaided and at least four pairs where both recognize their positions. Interview participants separately. Investigate surprise sharing, unexplained decisions and disputed agreements before expanding. Test transcript deletion and user deletion of analyses on the production configuration and set a spend limit from measured cost per session. Ask at least three professional debaters whether Competitive makes sense for the product; go needs at least two of three. |
+| UVA Beta | Review debater and personal cohorts independently. Count activation as completing a first session and opening its recap. Prior hypotheses for testing are ≥30% of activated debater pairs practicing again within 14 days and ≥25% of activated personal pairs revisiting an open point or starting a useful session within 30 days. Report raw counts and avoid interpreting rates before roughly 30 activated pairs per cohort. |
+| Later (if Competitive gets a go) | Validate four-speaker attribution and consent across crossfires before full PF, then long sessions, specialist rule review and demand before Policy. Other university/professional circuits require their own approved presets. Review age-appropriate consent and sharing before onboarding minors. |
 
 ### Walkthrough-to-test map
 
@@ -266,11 +275,11 @@ Use the named steps in the published walkthrough to locate the fixture. The valu
 
 | Walkthrough group / steps | Verification path | Requirement IDs |
 |---|---|---|
-| Sign-up prologue; Debate home; How it works | Choose goals, preview name, switch modes, open Competitive then Study and return. | APP-01, ACC-01 |
+| Sign-up prologue; Debate home; How it works | Choose goals, preview name, switch between Friendly and Resolver, and confirm Competitive and Study are hidden. | APP-01, ACC-01 |
 | Friendly debate, live / The table, Claim detected, Open a fact-check, The call | Agree on the Pluto question, surface and revisit the orbit claim, inspect the deciding exchange and save. | CAP-01, CAP-02, EVD-01, FR-01, FR-02 |
 | Conflict resolver, live / Waiting for a pause, Jordan or Maya responds, Point detail, Recap | Notify both people about an electric-bill point. Test an early tap, a natural pause and uninterrupted speech through the deadline. Attach a counterargument and leave an unaccepted allocation open. | RES-01, RES-02, EVD-01 |
-| Competitive round / Teams of two, Speech order, Prep running, Crossfire, Ballot, Decisive exchange | Test the LD clock first. In the four-seat fixture, identify each crossfire speaker and provide separate points. | CAP-01, RND-01, RND-02 |
-| Study / Research chat, Open a source, Saved sources, Practice drill, Feedback, Judge feedback | Save a passage from housing research, import a judge’s comment and compare two responses to its drill. | STU-01, STU-02, STU-03 |
+| Deferred: Competitive round / Teams of two, Speech order, Prep running, Crossfire, Ballot, Decisive exchange | Test the LD clock first. In the four-seat fixture, identify each crossfire speaker and provide separate points. | CAP-01, RND-01, RND-02 |
+| Deferred: Study / Research chat, Open a source, Saved sources, Practice drill, Feedback, Judge feedback | Save a passage from housing research, import a judge’s comment and compare two responses to its drill. | STU-01, STU-02, STU-03 |
 | Post-debate analysis / Friendly, Resolver, Competitive, Export, Send to people | Inspect a key moment and its quote, preview a scoped export, export a PDF for a guest and verify actual receipt in History. The prototype's full transcript section is replaced by quoted excerpts. | REP-01, SHR-01, PRV-01 |
 | History / Record, No search results; Account / Edit your name, Settings | Reopen an authorized result, delete one and confirm it is gone, edit a 20-character name and verify preferences. The prototype's Expired recap step no longer applies. | APP-01, HIS-01, ACC-01, PRV-01 |
 | Cross-cutting stress and recovery | Run light/dark, short and 20-character names, accented names, an 80-character question, long unbroken speech, rapid turns and empty lists. Check 360 px and a desktop viewport. Simulate dropped network, reconnect, repeated finalization, correct speaker and direct links to deleted reports. | APP-01, CAP-02, CAP-03, EVD-01, PRV-01 |
@@ -284,23 +293,23 @@ Create vertical issues around a requirement ID and one observable outcome. Inclu
 | First real session | APP-01 and PRV-01 establish the seats and what is kept after the session. CAP-01 gates CAP-02. CAP-02 supplies finalized turns to EVD-01. FR-01 and RES-01 provide their separate setup and capture paths. |
 | First outcomes | FR-02 uses FR-01 and EVD-01. RES-02 uses RES-01 and the listener's Agree on the raiser's own wording. REP-01 consumes the mode-specific result. HIS-01 reopens authorized results. |
 | MVP distribution and Alpha extensions | CAP-03 depends on restored CAP-01 consent and CAP-02 state. CTX-01 extends evidence provenance. SHR-01 depends on authorization, PRV-01, a versioned report and recipient History. |
-| Formal practice | RND-01 reuses consent, capture and recovery. RND-02 requires the format version and in-round record. Extend reports and History with the ballot. Team configurations also depend on four-seat consent and attribution. |
-| Private preparation | STU-01 supplies the private case and saved passages. STU-02 consumes a case or round. STU-03 adds authorized imports, coach annotations and assignments to the existing drill flow. |
+| Formal practice (deferred) | RND-01 reuses consent, capture and recovery. RND-02 requires the format version and in-round record. Extend reports and History with the ballot. Team configurations also depend on four-seat consent and attribution. |
+| Private preparation (deferred) | STU-01 supplies the private case and saved passages. STU-02 consumes a case or round. STU-03 adds authorized imports, coach annotations and assignments to the existing drill flow. |
 
-For each issue, include a normal case and the failure or boundary case that would invalidate its promise. A Resolver confirmation needs a test where wording changes. A competitive ballot needs a test where the best individual speaker is on the losing side. A sharing issue needs an unauthorized recipient test. Apply the repository’s behavior-test rules in the affected layer.
+For each issue, include a normal case and the failure or boundary case that would invalidate its promise. A Resolver confirmation needs a test where wording changes. If Competitive ships, a competitive ballot needs a test where the best individual speaker is on the losing side. A sharing issue needs an unauthorized recipient test. Apply the repository’s behavior-test rules in the affected layer.
 
 ### Decisions still needed for implementation
 
 | Decision | Scope of the decision | Work that can proceed |
 |---|---|---|
 | Friendly rubric and progression calibration | Final weights, tie/inconclusive threshold, XP formula and streak reset. Prototype scores and XP totals are fixtures. | Implement versioned scoring and independently test explanations, unchecked claims, attribution corrections and idempotent awards. |
-| Consent and sharing variants | Consent after a guest leaves, sharing rules for team sessions with four speakers, and the expiry length of read-only guest links. | Implement separate participant confirmations, transcript deletion after the analysis is final, persistent analyses and scoped previews. Leave unsupported sharing paths unavailable. |
-| Competitive rule ownership | Rule owner, circuit, season, speaker-point scale, tournament overrides and attribution threshold for each production format. | Build the versioned clock and replay the prototype presets. Validate eligibility before enabling an official preset for practice. |
-| Operating limits | Pilot spending ceiling, concurrent sessions, retry limits and per-mode duration caps, including enough time for full LD plus prep. | Instrument costs and test cap, retry and recovery behavior with configurable limits. |
+| Consent and sharing variants | Consent after a guest leaves, sharing rules for four-speaker team sessions if Competitive ships, and the expiry length of read-only guest links. | Implement separate participant confirmations, transcript deletion after the analysis is final, persistent analyses and scoped previews. Leave unsupported sharing paths unavailable. |
+| Competitive rule ownership (only after a go) | Rule owner, circuit, season, speaker-point scale, tournament overrides and attribution threshold for each production format. | None until the post-pilot decision. On a go: build the versioned clock, replay the prototype presets and validate eligibility before enabling an official preset. |
+| Operating limits | Pilot spending ceiling, concurrent sessions, retry limits and per-mode duration caps, for Friendly and Resolver sessions. | Instrument costs and test cap, retry and recovery behavior with configurable limits. |
 
 ## Product rationale and historical research
 
-The advantage to test is whether both participants can trace a consequential outcome to words and evidence, correct it, and see the result change. For an academic pair, test whether a coach would assign the resulting drill. For a personal pair, test whether both recognize the same open question. Compare these tasks with a plain transcript and generic summary. Use minimized, permissioned evaluation material and track voluntary second use by mode.
+The advantage to test is whether both participants can trace a consequential outcome to words and evidence, correct it, and see the result change. For a debater pair, test whether both trace the call to the deciding claim. For a personal pair, test whether both recognize the same open question. Compare these tasks with a plain transcript and generic summary. Use minimized, permissioned evaluation material and track voluntary second use by mode.
 
 The following competitive research is retained from the December 3, 2026 proposal for context. Store listings, figures and vendor statements reflect that review date. They do not define engineering acceptance criteria.
 
