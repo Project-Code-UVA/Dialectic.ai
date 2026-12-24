@@ -1,0 +1,13 @@
+{
+  "plugins": {
+    "cursor-team-kit": {
+      "enabled": true
+    },
+    "pstack": {
+      "enabled": true
+    },
+    "thermos": {
+      "enabled": true
+    }
+  }
+}

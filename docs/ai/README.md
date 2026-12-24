@@ -11,6 +11,7 @@ PR) reaches the whole team on their next pull.
 | An MCP server                 | `.ai/mcp.servers.json`, then `python3 scripts/sync-mcp.py`           | Claude Code, Codex, Cursor    |
 | A skill                       | `.agents/skills/<name>/SKILL.md`                                     | Claude Code, Codex, Cursor    |
 | A Claude Code plugin          | `.claude/settings.json` (`extraKnownMarketplaces` + `enabledPlugins`) | Claude Code only              |
+| A Cursor plugin               | `.cursor/settings.json` (`plugins`)                                  | Cursor only                   |
 | Project rules                 | `AGENTS.md`                                                          | Claude Code, Codex, Cursor    |
 
 The easiest way: ask your AI to "use the add-shared-tool skill to add <thing>". It
@@ -30,11 +31,14 @@ Plugins are different per tool:
 - **Claude Code** can load plugins straight from the committed `.claude/settings.json`.
   Teammates see a trust prompt the first time they open the repo. If a plugin shows
   "enabled in project settings but isn't installed", run
-  `claude plugin install <plugin>@<marketplace> --scope project` once.
+  `claude plugin install <plugin>@<marketplace> --scope project` once. If that says
+  the marketplace has not been added, run
+  `CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1 claude -p /usage`, then retry the install.
 - **Codex** plugins are installed per person in the Codex/ChatGPT app. (A repo-level
   Codex plugin catalog exists but isn't set up here; ask if you want it.)
-- **Cursor** shares plugins only through a team marketplace configured by an admin in
-  the Cursor dashboard (Teams/Enterprise plans), not through the repo.
+- **Cursor** project plugins are listed in `.cursor/settings.json`. After a pull,
+  reload the Cursor window. A team marketplace in the Cursor dashboard is still
+  available on Teams and Enterprise plans.
 
 If a plugin ships skills or an MCP server, add those through the skill/MCP rows above so
 all three tools get them.
@@ -57,6 +61,7 @@ skills-lock.json               Source and commit of skills installed with `npx s
 .claude/skills                 Symlink -> ../.agents/skills (so Claude Code finds them)
 .claude/settings.json          Claude team permissions, hooks and plugins
 .claude/settings.local.json    Your personal Claude permissions (gitignored)
+.cursor/settings.json          Cursor project plugins
 
 .mcp.json                      GENERATED: Claude Code MCP servers
 .cursor/mcp.json               GENERATED: Cursor MCP servers
@@ -71,6 +76,7 @@ skills-lock.json               Source and commit of skills installed with `npx s
 | A shared skill              | `.agents/skills/<name>/SKILL.md`                           | anything under `.claude/skills/` (it is a symlink)                            |
 | An MCP server               | `.ai/mcp.servers.json`, then `python3 scripts/sync-mcp.py` | `.mcp.json`, `.cursor/mcp.json`, the generated block in `.codex/config.toml`  |
 | Claude permissions / plugins| `.claude/settings.json`                                    |                                                                               |
+| Cursor project plugins      | `.cursor/settings.json`                                    |                                                                               |
 | Codex-only settings         | `.codex/config.toml` (above the generated block)           |                                                                               |
 | Your personal preferences   | `CLAUDE.local.md`, or each tool's user-level config        |                                                                               |
 

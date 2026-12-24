@@ -55,13 +55,23 @@ committing: skills run with full agent permissions.
    and `"enabledPlugins": {"formatter@acme": true}`.
 2. Tell the user: teammates see a trust prompt the first time they open the repo in
    Claude Code. If a plugin shows "enabled in project settings but isn't installed",
-   they run `claude plugin install <plugin>@<marketplace> --scope project` once.
+   they run `claude plugin install <plugin>@<marketplace> --scope project` once. If
+   the install says the marketplace has not been added, run
+   `CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1 claude -p /usage`, then retry the install.
 3. Codex and Cursor do not pick up Claude plugins. If the plugin ships skills or an MCP
    server worth sharing, add those via the sections above too.
+
+## A Cursor plugin (Cursor only)
+
+1. In `.cursor/settings.json`, enable the plugin under `plugins` with the marketplace
+   plugin name. Example: `"plugins": {"pstack": {"enabled": true}}`.
+2. Tell the user: teammates reload the Cursor window after they pull. Codex and Claude
+   Code do not pick up Cursor plugins. If the plugin ships skills worth sharing, add
+   those via the skill section too.
 
 ## Checks before committing
 
 - `python3 scripts/sync-mcp.py --check` prints "MCP configs are in sync."
-- `.claude/settings.json` is still valid JSON.
+- `.claude/settings.json` and `.cursor/settings.json` are still valid JSON.
 - Commit the source change and every generated file together on a branch named
   `<Name>/ai/<short-kebab-slug>`, push it, and open a PR into `main`.
