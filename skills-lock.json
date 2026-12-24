@@ -42,13 +42,6 @@
       "source": "DietrichGebert/ponytail",
       "sourceType": "github"
     },
-    "ponytail-review": {
-      "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
-      "computedHash": "d3129d8175cfd80911ffae9c0ee8685688a679dbe5c02428fc2bbce6de8e900d",
-      "skillPath": "skills/ponytail-review/SKILL.md",
-      "source": "DietrichGebert/ponytail",
-      "sourceType": "github"
-    },
     "render-blueprints": {
       "commit": "841f4e3f857f85c86719ca392aecd3a29c7df164",
       "computedHash": "711d03083f77a855e5916a97082b074adece12ce0e28de2933707fa8d6ef5757",
@@ -103,22 +96,6 @@
       "computedHash": "705eb32106f0fec9c9e9b4afccb6156f17f6e8829368e54cd5b53f10e4374340",
       "ref": "main",
       "skillPath": "thermos/skills/thermo-nuclear-code-quality-review/SKILL.md",
-      "source": "cursor/plugins",
-      "sourceType": "github"
-    },
-    "thermo-nuclear-review": {
-      "commit": "3f7f415a493a0d5d42c8a178469f0146e8e7f6a1",
-      "computedHash": "1a0407b118f3b6ec39e2b6f3d19bce61d83d211427166c221ddd630e580807c0",
-      "ref": "main",
-      "skillPath": "thermos/skills/thermo-nuclear-review/SKILL.md",
-      "source": "cursor/plugins",
-      "sourceType": "github"
-    },
-    "thermos": {
-      "commit": "3f7f415a493a0d5d42c8a178469f0146e8e7f6a1",
-      "computedHash": "aad6fd22c9524ba7cb9fd5ccf3523a2caac126e849cac27af09d2335964da116",
-      "ref": "main",
-      "skillPath": "thermos/skills/thermos/SKILL.md",
       "source": "cursor/plugins",
       "sourceType": "github"
     }

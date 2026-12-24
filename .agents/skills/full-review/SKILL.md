@@ -1,6 +1,6 @@
 ---
 name: full-review
-description: Run one combined review of the current change with ponytail-review, pstack interrogate, and thermos. Use for a full review, full code review, team review, or a request to review with ponytail, pstack, and thermo-nuclear together.
+description: Run one combined review of the current change with ponytail, pstack, and thermo-nuclear-code-quality-review. Use for a full review, full code review, team review, or a request to review with ponytail, pstack, and thermo-nuclear together.
 ---
 
 # Full review
@@ -11,9 +11,9 @@ Review the change the user names. If they name nothing, review the current branc
 
 Run these three passes. Read each skill in full before you follow it.
 
-1. **Lean and correctness.** Follow the `ponytail-review` skill.
-2. **Adversarial proof.** Follow the pstack `interrogate` skill. That skill lives in the pstack plugin. If `interrogate` is not available, say so in the report and continue.
-3. **Thermo-nuclear.** Follow the `thermos` skill. If the thermo-nuclear subagents are not available, follow `thermo-nuclear-review` and `thermo-nuclear-code-quality-review` yourself and then combine those two results the way `thermos` describes.
+1. **Ponytail.** Follow the `ponytail` skill and review the change for correctness, safety, tests, and code that should not exist.
+2. **pstack.** Follow the pstack `interrogate` skill from the pstack plugin. If `interrogate` is not available, say so in the report and continue.
+3. **Thermo-nuclear.** Follow the `thermo-nuclear-code-quality-review` skill.
 
 Keep the three passes separate until each one has finished. A finding from one pass does not cancel a finding from another.
 
