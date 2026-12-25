@@ -7,10 +7,7 @@
 # requests". GitHub holds back CI on these PRs until someone clicks "Approve workflows".
 name: Weekly tool updates
 
-on:
-  schedule:
-    - cron: "51 4 * * 6"
-  workflow_dispatch:
+on: { push: { branches: [Hani/ci/open-pr-trial] } }
 
 permissions:
   contents: read
@@ -55,7 +52,7 @@ jobs:
       contents: write
       pull-requests: write
     env:
-      BRANCH: Bot/deps/weekly-tool-updates
+      BRANCH: Bot/deps/open-pr-trial
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
@@ -84,9 +81,9 @@ jobs:
             echo
             echo "Afterward, everyone gets these with \`dev update\`. Next week's run replaces this branch, so don't add commits to it."
           } > "$body"
-          title="Bump shared tools that Dependabot can't read"
+          title="TEST, will be closed: Bump shared tools that Dependabot can't read"
           if [ -n "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
             gh pr edit "$BRANCH" --body-file "$body"
           else
-            gh pr create --base main --head "$BRANCH" --title "$title" --body-file "$body"
+            gh pr create --base Hani/ci/open-pr-trial --head "$BRANCH" --title "$title" --body-file "$body"
           fi
