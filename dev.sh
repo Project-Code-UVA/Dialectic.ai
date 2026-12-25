@@ -977,7 +977,7 @@ approve_servers() {
       [ -n "$servers" ] || return
       say "  Claude Code has to trust this folder before it can use the project's MCP servers."
       say "  When it opens:"
-      say "    1. Choose the option that trusts this folder."
+      say "    1. Choose \"Yes, I trust this folder\". Press the down arrow first: No is selected."
       say "    2. Approve the project's MCP servers."
       say "    3. Type /exit to come back here."
       press_enter "to open Claude Code" && claude
@@ -987,7 +987,7 @@ approve_servers() {
       [ -n "$servers" ] || return
       say "  Codex has to trust this folder before it can use the project's MCP servers."
       say "  When it opens:"
-      say "    1. Choose the option that trusts this folder."
+      say "    1. Choose \"Trust and continue\"."
       say "    2. Type /quit to come back here."
       press_enter "to open Codex" && codex
       ;;
@@ -1041,6 +1041,10 @@ sign_in_agent() {
   is "$agent-account" todo && sign_in_account "$agent"
   approve_servers "$agent"
   run_checks "$agent"
+  if [ -n "$(servers_where "$agent" '*approval*')$(servers_where "$agent" '*trust*')" ]; then
+    warn "The project's servers aren't approved in $(agent_name "$agent") yet, so their sign-ins have to wait."
+    note "Run dev setup again when you're ready to approve them."
+  fi
   for server in $(servers_where "$agent" '*sign-in*'); do sign_in_server "$agent" "$server"; done
   for server in $(servers_where "$agent" '*not connecting*'); do
     warn "$(service_name "$server") isn't connecting. Check your internet, then run dev status."

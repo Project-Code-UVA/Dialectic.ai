@@ -569,6 +569,18 @@ class SetupTests(DevShTest):
         ])
         self.assertEqual(code, 1, out)
 
+    def test_backing_out_of_the_trust_prompt(self):
+        self.ready_machine("claude")
+        (self.state / "claude-trust").unlink()
+        fake = self.bin / "claude"
+        fake.write_text(fake.read_text().replace('"") touch "$S/claude-trust";', '"")'))
+        code, out = self.talk(["login"], [
+            (r"Press Enter to open Claude Code", self.ENTER),
+            (r"aren't approved in Claude Code yet", ""),
+        ])
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("sign-in for Claude Code", out)
+
     def test_skipping_a_sign_in(self):
         self.ready_machine("claude")
         (self.state / "claude-render").unlink()
