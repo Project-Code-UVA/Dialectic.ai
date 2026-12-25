@@ -3,7 +3,7 @@
     "playwright": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "@playwright/mcp@0.0.86"],
+      "args": ["-y", "@playwright/mcp@0.0.88"],
       "wrap": true
     },
     "vercel": {

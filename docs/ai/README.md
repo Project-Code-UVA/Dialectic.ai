@@ -119,7 +119,7 @@ All shared servers live in `.ai/mcp.servers.json`.
 
 | Server       | What it reaches                                      | Claude Code | Cursor    | Codex     |
 | ------------ | ---------------------------------------------------- | ----------- | --------- | --------- |
-| `playwright` | A local browser; pinned to `@playwright/mcp@0.0.86`  | generated   | generated | generated |
+| `playwright` | A local browser; pinned to `@playwright/mcp@0.0.88`  | generated   | generated | generated |
 | `vercel`     | Your Vercel account                                  | generated   | generated | generated |
 | `supabase`   | Only the dev project, read-only                      | generated   | generated | generated |
 | `render`     | Your Render workspace; can read and write            | generated   | generated | generated |
