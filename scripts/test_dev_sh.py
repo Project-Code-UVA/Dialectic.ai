@@ -215,7 +215,7 @@ class DevShTest(unittest.TestCase):
         (market / "marketplace.json").write_text(
             json.dumps({"plugins": [{"name": "pstack", "source": "./harness/claude"}]}))
         node = shutil.which("node")
-        self.write_fake(self.bin / "node", f'[ "$1" = -v ] && echo v24.99.0 && exit\nexec "{Path(node).as_posix()}" "$@"\n')
+        self.write_fake(self.bin / "node", f'case "$1" in -v | --version) echo v24.99.0; exit ;; esac\nexec "{Path(node).as_posix()}" "$@"\n')
 
         system = os.environ["PATH"] if WINDOWS else "/usr/bin:/bin:/usr/sbin:/sbin"
         self.env = {

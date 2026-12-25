@@ -368,8 +368,8 @@ check_claude() {
 
 # Plugins the repo turns on in .claude/settings.json that this machine doesn't have.
 claude_missing_plugins() {
-  limit 30 claude plugin list --json >"$TMP/claude-plugins.json" 2>/dev/null
-  node -e '
+  # No temporary file: dev status runs this twice at the same time.
+  limit 30 claude plugin list --json 2>/dev/null | node -e '
     const fs = require("fs");
     const path = require("path");
     const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
@@ -381,7 +381,7 @@ claude_missing_plugins() {
         p.id === id && p.enabled && (!p.projectPath || same(p.projectPath, process.cwd())));
       if (!found) console.log(id);
     }
-  ' <"$TMP/claude-plugins.json" | tr -d '\r'
+  ' | tr -d '\r'
 }
 
 check_codex() {
