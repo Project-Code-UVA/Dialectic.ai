@@ -34,8 +34,8 @@ Plugins are different per tool:
   `claude plugin install <plugin>@<marketplace> --scope project` once. If that says
   the marketplace has not been added, run
   `CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1 claude -p /usage`, then retry the install.
-- **Codex** plugins are installed per person in the Codex/ChatGPT app. (A repo-level
-  Codex plugin catalog exists but isn't set up here; ask if you want it.)
+- **Codex** installs plugins per person, for all of their projects. The ones the team uses
+  are listed in `.ai/codex-plugins.json`, and `./dev.sh setup` installs them.
 - **Cursor** project plugins are listed in `.cursor/settings.json`. After a pull,
   reload the Cursor window. A team marketplace in the Cursor dashboard is still
   available on Teams and Enterprise plans.
@@ -53,6 +53,8 @@ CLAUDE.local.md                Your personal Claude overrides (gitignored)
 .ai/mcp.servers.json           The ONLY place MCP servers are defined
 scripts/sync-mcp.py            Generates the three MCP configs; --check mode for CI
 scripts/setup-ai.py            One-time setup: skills symlink, .gitignore, .gitattributes
+dev.sh                         Setup, status, sign-in, start and check commands
+scripts/test_dev_sh.py         Tests for dev.sh
 scripts/check-ci-wiring.py     Fails CI if a job isn't covered by the ci-passed gate
 .github/workflows/ci.yml       All PR checks, plus the ci-passed gate
 
@@ -66,6 +68,7 @@ skills-lock.json               Source and commit of skills installed with `npx s
 .mcp.json                      GENERATED: Claude Code MCP servers
 .cursor/mcp.json               GENERATED: Cursor MCP servers
 .codex/config.toml             Codex settings; MCP block at the bottom is GENERATED
+.ai/codex-plugins.json         Codex plugins the team uses, and their versions
 ```
 
 ## Where to edit what
@@ -78,12 +81,19 @@ skills-lock.json               Source and commit of skills installed with `npx s
 | Claude permissions / plugins| `.claude/settings.json`                                    |                                                                               |
 | Cursor project plugins      | `.cursor/settings.json`                                    |                                                                               |
 | Codex-only settings         | `.codex/config.toml` (above the generated block)           |                                                                               |
+| Codex plugins               | `.ai/codex-plugins.json`                                   |                                                                               |
 | Your personal preferences   | `CLAUDE.local.md`, or each tool's user-level config        |                                                                               |
 
 Keep shared skills portable: the `SKILL.md` frontmatter should have only `name` and
 `description`, and any scripts inside a skill should be Python or Node, not bash.
 
 ## One-time setup (each person)
+
+Run `./dev.sh setup` from the repo root (see the root `README.md`). It does everything in
+this section and the "First-use steps" below. It reads the server list from
+`.ai/mcp.servers.json` and the plugin lists from `.claude/settings.json`,
+`.cursor/settings.json` and `.ai/codex-plugins.json`, so new ones are picked up without
+changing the script. The manual steps are here in case it can't.
 
 Everyone needs Node.js 24, Python 3 and [uv](https://docs.astral.sh/uv/). On Mac/Linux
 the Python command is `python3`; on Windows it is `python` (or `py`).
@@ -178,6 +188,46 @@ Never put secret values in `.ai/mcp.servers.json`. List the variable NAME in `en
 and have each person set it in their own environment. For a remote server whose OAuth
 needs a pre-registered public client ID (like Render), set `oauth_client_ids` per tool.
 
+## pstack
+
+None of pstack's skills are copied into this repo. Each tool installs it as a plugin, and
+`./dev.sh setup` does that for you:
+
+| Tool        | Edition                                                | By hand                                                                                                                      |
+| ----------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| Cursor      | Official, `pstack` from Cursor's marketplace           | Open this repo in Cursor. It downloads the plugins in `.cursor/settings.json`.                                               |
+| Claude Code | Official, `pstack@cursor-plugins` from `cursor/plugins` | `claude plugin marketplace add cursor/plugins`, then `claude plugin install pstack@cursor-plugins --scope local`             |
+| Codex       | Community port, `pstack@pstack-claude` from `michael-denyer/pstack-claude` | `codex plugin marketplace add michael-denyer/pstack-claude --ref v1.0.2`, then `codex plugin add pstack@pstack-claude` |
+
+Cursor doesn't make a Codex edition. We chose this port over `Aqua-123/pstack-for-codex`
+because it follows the current pstack release, is maintained daily and is tested on Windows.
+Its instructions are rewritten for Codex's own tools and models.
+
+- **Hook.** The port runs one script when a Codex session starts. It adds a reminder to use
+  pstack for bigger tasks. Codex asks you to approve it first. To turn it off later, use
+  `/hooks` in Codex.
+- **Subagents.** Codex plugins can't register subagent types, so the port's skills start an
+  ordinary Codex subagent and give it pstack's instructions.
+- **Updating.** Codex stays on the version in `.ai/codex-plugins.json`. To move the team to a
+  new release, read its changes, edit `ref`, and have everyone run `./dev.sh setup`.
+- **Two copies.** If you already had another pstack in Codex, its skills show up twice.
+  Setup offers to remove it.
+
+## Updating shared versions
+
+`dev update` brings one person's computer up to date and never edits shared files. Moving the
+whole team to a newer version is a PR, and two of them open by themselves every week:
+
+- **Dependabot:** web and API packages, and GitHub Actions.
+- **The "Weekly tool updates" workflow:** skills (`skills-lock.json`), the Playwright MCP
+  server (`.ai/mcp.servers.json`), Codex plugins (`.ai/codex-plugins.json`) and the Supabase
+  CLI (`supabase/.cli-version`). Run it any time from the Actions tab, or run
+  `python3 scripts/bump-shared-tools.py` to make the same changes in your branch.
+
+Click **Approve workflows** on the second kind, because GitHub doesn't start CI on it
+otherwise. Read what changed before merging: skills and plugins run with your agent's full
+permissions.
+
 ## Known quirks
 
 - Cursor may list a skill twice (it reads both `.agents/skills/` and `.claude/skills/`).
@@ -192,6 +242,8 @@ needs a pre-registered public client ID (like Render), set `oauth_client_ids` pe
   `.claude/settings.json` is valid JSON, and `CLAUDE.md` contains only `@AGENTS.md`.
 - `wire-config`: every job in `ci.yml` is listed in `ci-passed.needs`, and no other
   workflow runs on pull requests (`uv run scripts/check-ci-wiring.py`).
+- `dev-script`, `dev-script-windows`: test `dev.sh` with fake tools and accounts, on the
+  bash version macOS ships and on Windows.
 - `web`, `api`, `db`: lint, typecheck, format, tests and build for each part of the app;
   `db` applies all migrations to a throwaway Supabase.
 - `ci-passed`: succeeds only if every job above succeeded. The "Main PR Ruleset" requires

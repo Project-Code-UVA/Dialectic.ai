@@ -1,0 +1,92 @@
+# Dependabot for the tools Dependabot can't read: skills, the Playwright MCP server, the
+# Codex plugins and the Supabase CLI. Opens one PR a week, or updates the one that's open.
+# Runs at the same time as .github/dependabot.yml: Friday 11:51 PM Eastern in winter,
+# 12:51 AM Saturday in summer. Keep the two in step.
+#
+# Needs Settings > Actions > General > "Allow GitHub Actions to create and approve pull
+# requests". GitHub holds back CI on these PRs until someone clicks "Approve workflows".
+name: Weekly tool updates
+
+on:
+  schedule:
+    - cron: "51 4 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-tool-updates
+
+jobs:
+  # Runs code from npm, so it gets no write access. It hands over a patch.
+  bump:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.patch.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - id: patch
+        run: |
+          mkdir "$RUNNER_TEMP/patch"
+          python scripts/bump-shared-tools.py > "$RUNNER_TEMP/patch/summary.md"
+          cat "$RUNNER_TEMP/patch/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          git add -A
+          git diff --cached --binary > "$RUNNER_TEMP/patch/changes.patch"
+          if ! git diff --cached --quiet; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: patch
+          path: ${{ runner.temp }}/patch
+
+  open-pr:
+    needs: bump
+    if: needs.bump.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      BRANCH: Bot/deps/weekly-tool-updates
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: patch
+          path: ${{ runner.temp }}/patch
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git apply --index "$RUNNER_TEMP/patch/changes.patch"
+          git commit -m "Bump shared tools that Dependabot can't read"
+          git push --force origin "$BRANCH"
+
+          body="$RUNNER_TEMP/body.md"
+          {
+            echo "Weekly update of the tools Dependabot can't read."
+            echo
+            cat "$RUNNER_TEMP/patch/summary.md"
+            echo
+            echo "**Before merging**"
+            echo
+            echo "1. Click **Approve workflows** below, or \`ci-passed\` never starts."
+            echo "2. Read the changes. Skills and plugins run with your agent's full permissions."
+            echo
+            echo "Afterward, everyone gets these with \`dev update\`. Next week's run replaces this branch, so don't add commits to it."
+          } > "$body"
+          title="Bump shared tools that Dependabot can't read"
+          if [ -n "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
+            gh pr edit "$BRANCH" --body-file "$body"
+          else
+            gh pr create --base main --head "$BRANCH" --title "$title" --body-file "$body"
+          fi

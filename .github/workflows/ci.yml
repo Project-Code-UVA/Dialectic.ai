@@ -56,6 +56,29 @@ jobs:
             exit 1
           fi
 
+  # dev.sh has to work on every teammate's machine. The tests use fake tools and
+  # accounts, so nothing is installed and nobody signs in. GitHub's macOS runners can
+  # queue for many minutes, so this uses the bash version macOS ships, on Linux.
+  dev-script:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: shellcheck --severity=warning dev.sh
+      - name: Tests on bash 3.2
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo -e DEV_TEST_BASH=/usr/local/bin/bash bash:3.2 bash -c '
+            apk add --quiet --no-progress python3 git nodejs gawk procps zsh &&
+            ln -s /usr/local/bin/bash /bin/bash &&
+            mkdir /node && mv /usr/bin/node /node/ && PATH="$PATH:/node" &&
+            git config --global --add safe.directory /repo &&
+            python3 scripts/test_dev_sh.py'
+
+  dev-script-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python scripts/test_dev_sh.py
+
   wire-config:
     runs-on: ubuntu-latest
     steps:
@@ -114,16 +137,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - id: supabase
+        run: echo "version=$(cat supabase/.cli-version)" >> "$GITHUB_OUTPUT"
       - uses: supabase/setup-cli@v3
         with:
-          version: 3.4.0
+          version: ${{ steps.supabase.outputs.version }}
       - run: supabase db start
       - run: supabase db reset
       - run: supabase db lint --fail-on error
 
   ci-passed:
     if: always()
-    needs: [ai-config, wire-config, web, api, db]
+    needs: [ai-config, dev-script, dev-script-windows, wire-config, web, api, db]
     runs-on: ubuntu-latest
     steps:
       - name: All required jobs succeeded

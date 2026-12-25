@@ -26,9 +26,11 @@ jobs:
       SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
     steps:
       - uses: actions/checkout@v7
+      - id: supabase
+        run: echo "version=$(cat supabase/.cli-version)" >> "$GITHUB_OUTPUT"
       - uses: supabase/setup-cli@v3
         with:
-          version: 3.4.0
+          version: ${{ steps.supabase.outputs.version }}
       - name: Pending migrations
         run: supabase db push --remote="$SUPABASE_DB_URL" --dry-run
       - name: Apply migrations
