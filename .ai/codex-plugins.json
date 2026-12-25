@@ -1,0 +1,7 @@
+{
+  "pstack@pstack-claude": {
+    "repo": "michael-denyer/pstack-claude",
+    "ref": "v1.0.2",
+    "hook": true
+  }
+}
