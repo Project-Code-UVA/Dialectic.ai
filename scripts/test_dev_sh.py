@@ -120,11 +120,6 @@ mkdir -p "$HOME/.local/bin" && cp "$HOME/shelf/$name" "$HOME/.local/bin/$name"
 }
 
 
-# dev.sh looks for Homebrew's Node 24 even when it isn't on PATH, so a real one would
-# show up on a machine that is meant to look empty.
-NODE_FOUND_ANYWAY = WINDOWS or any(
-    Path(p, "opt/node@24/bin/node").exists() for p in ("/opt/homebrew", "/usr/local"))
-
 # The rest doesn't depend on the system, and Windows is slow at starting processes.
 WINDOWS_TESTS = {
     "CommandTests.test_help",
@@ -177,10 +172,12 @@ class DevShTest(unittest.TestCase):
             "HOME": str(self.home),
             "PATH": str(self.bin) + os.pathsep + system,
             "SHELL": "/bin/zsh",
+            "HOMEBREW_PREFIX": str(self.home / "homebrew"),
             "TERM": "xterm",
             "LC_ALL": "C.UTF-8" if not sys.platform == "darwin" else "en_US.UTF-8",
             "GIT_CONFIG_NOSYSTEM": "1",
         }
+        (self.home / "homebrew").mkdir()
         if WINDOWS:
             self.env["LOCALAPPDATA"] = str(self.home / "AppData")
             self.env["USERPROFILE"] = str(self.home)
@@ -373,7 +370,7 @@ class StatusTests(DevShTest):
                               env=self.env, capture_output=True, text=True).stdout
         self.assertEqual(refs, "")
 
-    @unittest.skipIf(NODE_FOUND_ANYWAY, "this machine has a Node that dev.sh would find")
+    @unittest.skipIf(WINDOWS, "a Windows runner has its own Node on the registry PATH")
     def test_empty_machine(self):
         (self.bin / "node").unlink()
         self.have("brew")
@@ -383,7 +380,7 @@ class StatusTests(DevShTest):
         self.assertRegex(out, r"· Web packages +needs npm")
         self.assertNotIn("command not found", out)
 
-    @unittest.skipIf(NODE_FOUND_ANYWAY, "this machine has a Node that dev.sh would find")
+    @unittest.skipIf(WINDOWS, "a Windows runner has its own Node on the registry PATH")
     def test_old_node(self):
         self.ready_machine("codex")
         self.write_fake(self.bin / "node", "echo v18.20.0\n")
@@ -668,6 +665,27 @@ class ShellCommandTests(DevShTest):
         # Running it again replaces the block instead of adding another.
         profile.write_text(once.replace("dialectic dev command", "dialectic dev command", 1))
         self.assertEqual(once.count("function dev"), 1)
+
+    def test_new_terminals_find_homebrew_tools(self):
+        """Someone who skipped the PATH step that Homebrew prints when it's installed."""
+        self.ready_machine("codex")
+        brew = self.home / "homebrew"
+        for folder in ("bin", "opt/node@24/bin"):
+            (brew / folder).mkdir(parents=True)
+        (self.bin / "brew").rename(brew / "bin/brew")
+        (self.bin / "codex").rename(brew / "bin/codex")
+        (self.bin / "node").rename(brew / "opt/node@24/bin/node")
+        code, out = self.add_command()
+        self.assertEqual(code, 0, out)
+        path = f'. "{self.home}/.zshrc"; command -v node; command -v codex'
+        found = subprocess.run(["bash", "-c", path], env=self.env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(found.stdout.splitlines(), [str(brew / "opt/node@24/bin/node"), str(brew / "bin/codex")])
+
+        # Homebrew sometimes links that Node itself. Then one folder is enough.
+        (brew / "opt/node@24/bin/node").rename(brew / "bin/node")
+        (self.home / ".zshrc").unlink()
+        self.add_command()
+        self.assertNotIn("node@24", (self.home / ".zshrc").read_text())
 
     def test_command_runs_from_anywhere_in_the_repo(self):
         self.ready_machine("codex")

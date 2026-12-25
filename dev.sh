@@ -128,7 +128,7 @@ refresh_path() {
     [ -n "$registry" ] && PATH="$PATH:$(cygpath -u -p "$registry" 2>/dev/null)"
     [ -n "${LOCALAPPDATA:-}" ] && add_path "$(cygpath -u "$LOCALAPPDATA")/cursor-agent"
   elif [ "$OS" = mac ]; then
-    has brew || add_path /opt/homebrew/bin
+    has brew || add_path "$BREW_HOME/bin"
     has brew || add_path /usr/local/bin
   fi
   add_path "$HOME/.local/bin"
@@ -138,7 +138,7 @@ refresh_path() {
   major=$(node_major)
   if [ "${major:-0}" -lt "$NODE_MAJOR" ]; then
     for dir in "${NVM_DIR:-$HOME/.nvm}/versions/node/v$NODE_MAJOR".*/bin \
-      /opt/homebrew/opt/node@$NODE_MAJOR/bin /usr/local/opt/node@$NODE_MAJOR/bin; do
+      "$BREW_HOME/opt/node@$NODE_MAJOR/bin"; do
       [ -x "$dir/node" ] && PATH="$dir:$PATH" && export PATH && hash -r && break
     done
   fi
@@ -832,18 +832,20 @@ command_file() {
 
 # shell_block <profile>
 shell_block() {
-  local dir
+  local dir old new_path=$ORIGINAL_PATH
+  old=$(sed -n "/^$BLOCK_BEGIN\$/,/^$BLOCK_END\$/p" "$1")
   echo "$BLOCK_BEGIN"
-  # Tools this setup installed that a new terminal wouldn't find by itself. Once the
-  # profile has such a line, this terminal's PATH has the folder too, so keep the line.
-  for dir in "$HOME/.local/bin" /opt/homebrew/opt/node@$NODE_MAJOR/bin /usr/local/opt/node@$NODE_MAJOR/bin; do
-    if grep -qF "export PATH=\"$dir:" "$1"; then
-      echo "export PATH=\"$dir:\$PATH\""
-    elif [ -d "$dir" ] && case ":$ORIGINAL_PATH:" in *":$dir:"*) false ;; esac; then
-      # An existing Node of another kind stays first only if it is new enough.
-      case "$dir" in *node@*) [ "$(command -v node)" = "$dir/node" ] || continue ;; esac
-      echo "export PATH=\"$dir:\$PATH\""
+  # Folders with tools this setup uses that a new terminal wouldn't find by itself. Once
+  # the block has such a line, this terminal's PATH has the folder too, so keep the line.
+  for dir in "$HOME/.local/bin" "$BREW_HOME/bin" "$BREW_HOME/opt/node@$NODE_MAJOR/bin"; do
+    if ! printf '%s\n' "$old" | grep -qF "export PATH=\"$dir:"; then
+      [ -d "$dir" ] || continue
+      case ":$new_path:" in *":$dir:"*) continue ;; esac
+      # Leave the Node a new terminal finds alone if it is new enough.
+      case "$dir" in *node@*) [ "$(PATH=$new_path node_major || echo 0)" -ge "$NODE_MAJOR" ] 2>/dev/null && continue ;; esac
     fi
+    echo "export PATH=\"$dir:\$PATH\""
+    new_path="$dir:$new_path"
   done
   cat <<'EOF'
 function dev {
@@ -1429,6 +1431,8 @@ while [ $# -gt 0 ]; do
 done
 
 ORIGINAL_PATH=$PATH
+BREW_HOME=${HOMEBREW_PREFIX:-/opt/homebrew}
+[ -d "$BREW_HOME" ] || BREW_HOME=/usr/local
 case "${COMMAND:-help}" in
   help) ;;
   *) refresh_path ;;
