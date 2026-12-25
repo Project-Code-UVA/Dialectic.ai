@@ -23,7 +23,7 @@ side the evidence supports. Web app first, mobile later.
   `uv run ruff check .`, `uv run ruff format .`.
 - `supabase/`: database migrations. New one, from the repo root:
   `npx supabase@3.4.0 migration new <name>`.
-- `dev.sh`: team setup and status (`./dev.sh help`). Keep it one file that runs on macOS's
+- `dev.sh`: team setup, status and updates (`./dev.sh help`). Keep it one file that runs on macOS's
   bash 3.2 and Windows Git Bash. Test with `python3 scripts/test_dev_sh.py`.
 - Tests: Vitest and Testing Library in `web/__tests__/*.test.tsx`; pytest in
   `api/tests/test_*.py`. Add or update tests with every behavior change.

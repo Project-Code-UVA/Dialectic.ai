@@ -1,7 +1,7 @@
 # Weekly dependency PRs. Minor and patch updates are grouped into one PR per area;
 # each major version gets its own PR so it can be reviewed on its own.
-# Not covered (bump by hand): the Supabase CLI version in .github/workflows/ and
-# @playwright/mcp in .ai/mcp.servers.json.
+# Not covered (bump by hand, see "Updating shared versions" in docs/ai/README.md): skills,
+# the Supabase CLI, @playwright/mcp and the Codex plugins.
 version: 2
 updates:
   - package-ecosystem: npm

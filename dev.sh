@@ -31,7 +31,7 @@ FINISHED=0
 cleanup() {
   rm -rf "$TMP"
   [ -t 1 ] && printf '\033[?25h'
-  [ "$FINISHED" = 1 ] || printf '\n\nStopped. Run dev setup to pick up where you left off.\n'
+  [ "$FINISHED" = 1 ] || printf '\n\nStopped. Run dev %s to pick up where you left off.\n' "${COMMAND:-setup}"
 }
 trap cleanup EXIT
 
@@ -433,28 +433,30 @@ check_codex() {
 # Compares this machine with .ai/codex-plugins.json. Prints one line per finding:
 #   missing <plugin>   not installed, or not the version the team uses
 #   extra <plugin>     another edition of a plugin the team uses, so its skills show up twice
-#   hook <plugin>      installed, but Codex hasn't been told whether to run its hook
+#   hook <plugin>      installed, but its hook isn't approved yet
+# Reads Codex's own files, because "codex plugin list" waits for OpenAI's servers and can
+# take minutes.
 codex_plugins() {
-  local kind plugin
-  limit 45 codex plugin list --json >"$TMP/codex-plugins.json" 2>/dev/null
   node -e '
     const fs = require("fs");
-    let have = [];
-    try { have = JSON.parse(fs.readFileSync(0, "utf8")).installed ?? []; } catch {}
-    have = have.filter((p) => p.enabled);
+    const path = require("path");
+    const home = process.env.CODEX_HOME || path.join(require("os").homedir(), ".codex");
+    let config = "";
+    try { config = fs.readFileSync(path.join(home, "config.toml"), "utf8"); } catch {}
+    // Each part starts at a [table] line.
+    const have = config.split(/^(?=[ \t]*\[)/m)
+      .filter((part) => !/^[ \t]*enabled\s*=\s*false/m.test(part))
+      .map((part) => part.match(/^[ \t]*\[plugins\."([^"]+)"\]/)?.[1])
+      .filter(Boolean);
     const want = JSON.parse(fs.readFileSync(".ai/codex-plugins.json", "utf8"));
     for (const [id, { ref, hook }] of Object.entries(want)) {
-      const found = have.some((p) => p.pluginId === id && "v" + p.version === ref);
-      if (!found) console.log("missing " + id);
-      else if (hook) console.log("hook " + id);
-      const name = id.split("@")[0];
-      for (const p of have) if (p.pluginId !== id && p.pluginId.startsWith(name)) console.log("extra " + p.pluginId);
+      const [name, market] = id.split("@");
+      const files = path.join(home, "plugins/cache", market, name, ref.replace(/^v/, ""));
+      if (!have.includes(id) || !fs.existsSync(files)) console.log("missing " + id);
+      else if (hook && !config.includes(`[hooks.state."${id}:`)) console.log("hook " + id);
+      for (const other of have) if (other !== id && other.startsWith(name)) console.log("extra " + other);
     }
-  ' <"$TMP/codex-plugins.json" | tr -d '\r' | while read -r kind plugin; do
-    # Codex saves the approval in its own settings.
-    [ "$kind" = hook ] && grep -qF "[hooks.state.\"$plugin:" "${CODEX_HOME:-$HOME/.codex}/config.toml" 2>/dev/null && continue
-    echo "$kind $plugin"
-  done
+  ' | tr -d '\r'
 }
 
 codex_plugins_that() { sed -n "s/^$1 //p" "$TMP/codex-plugin-findings"; }
@@ -557,6 +559,7 @@ run_group() {
       check_skills &
       check_command &
       ;;
+    updates) check_updates ;;
     claude | codex | cursor) "check_$1" ;;
   esac
   wait
@@ -570,6 +573,7 @@ run_checks() {
     case "$group" in
       tools) rm -f "$TMP"/git "$TMP"/github "$TMP"/node "$TMP"/uv ;;
       project) rm -f "$TMP"/web-deps "$TMP"/api-deps "$TMP"/env-* "$TMP"/skills "$TMP"/command ;;
+      updates) rm -f "$TMP"/update-* ;;
       *) rm -f "$TMP/$group"-* ;;
     esac
     run_group "$group" 2>/dev/null &
@@ -624,6 +628,7 @@ rows() {
   return 0
 }
 
+# print_report [rows function]
 print_report() {
   local id label
   while IFS='|' read -r id label; do
@@ -639,17 +644,17 @@ print_report() {
       *) bad "$label $(detail "$id")" ;;
     esac
   done <<EOF
-$(rows)
+$("${1:-rows}")
 EOF
 }
 
-# Everything that still blocks, as "id|label".
+# blockers [rows function]: everything that still blocks, as "id|label".
 blockers() {
   local id label heading=""
   while IFS='|' read -r id label; do
     if [ -z "$label" ]; then heading=$id; else pending "$id" && echo "$id|$heading: $label"; fi
   done <<EOF
-$(rows)
+$("${1:-rows}")
 EOF
   if ! has node; then echo "node-first|MCP servers and plugins: checked once Node.js is installed"; fi
 }
@@ -718,10 +723,20 @@ winget_install() {
     --accept-source-agreements --accept-package-agreements
 }
 
+winget_id() {
+  case "$1" in
+    node) echo "OpenJS.NodeJS.$NODE_MAJOR" ;;
+    uv) echo astral-sh.uv ;;
+    gh) echo GitHub.cli ;;
+    claude) echo Anthropic.ClaudeCode ;;
+    codex) echo OpenAI.Codex ;;
+  esac
+}
+
 install_node() {
   local nvm="${NVM_DIR:-$HOME/.nvm}/nvm.sh"
   if [ "$OS" = windows ]; then
-    winget_install "OpenJS.NodeJS.$NODE_MAJOR"
+    winget_install "$(winget_id node)"
   elif [ -s "$nvm" ]; then
     # shellcheck disable=SC1090
     (. "$nvm" --no-use && nvm install "$NODE_MAJOR")
@@ -736,7 +751,7 @@ install_node() {
 
 install_uv() {
   if [ "$OS" = windows ]; then
-    winget_install astral-sh.uv
+    winget_install "$(winget_id uv)"
   elif has brew; then
     run brew install uv
   else
@@ -746,7 +761,7 @@ install_uv() {
 
 install_gh() {
   if [ "$OS" = windows ]; then
-    winget_install GitHub.cli
+    winget_install "$(winget_id gh)"
   elif has brew; then
     run brew install gh
   else
@@ -757,7 +772,7 @@ install_gh() {
 
 install_claude() {
   if [ "$OS" = windows ]; then
-    winget_install Anthropic.ClaudeCode
+    winget_install "$(winget_id claude)"
   elif has brew; then
     run brew install --cask claude-code
   else
@@ -767,7 +782,7 @@ install_claude() {
 
 install_codex() {
   if [ "$OS" = windows ]; then
-    winget_install OpenAI.Codex
+    winget_install "$(winget_id codex)"
   elif has brew; then
     run brew install --cask codex
   else
@@ -807,6 +822,16 @@ install() {
   else
     bad "$2 didn't install. The messages above say why."
   fi
+}
+
+install_web_packages() {
+  title "Installing web packages"
+  if (cd web && run npm ci); then good "Web packages installed"; else bad "npm ci failed"; fi
+}
+
+install_api_packages() {
+  title "Installing API packages"
+  if (cd api && run uv sync --locked); then good "API packages installed"; else bad "uv sync failed"; fi
 }
 
 fix_skills() {
@@ -1187,6 +1212,264 @@ fill_env_files() {
   done
 }
 
+# ---------------------------------------------------------------- updates
+#
+# dev update only changes this computer. Versions the team shares (packages, skills, MCP
+# servers, Codex plugins) are set in the repo and moved by Dependabot or a PR, so here
+# they are only brought in line with it.
+
+# newer <a> <b>: is version a higher than version b?
+newer() {
+  awk -v a="$1" -v b="$2" 'BEGIN {
+    n = split(a, x, "."); m = split(b, y, ".")
+    for (i = 1; i <= (n > m ? n : m); i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 > y[i] + 0)
+    exit 1
+  }'
+}
+
+first_version() { grep -oE '[0-9]+(\.[0-9]+)+' | head -1; }
+fetch() { curl -fsSL --max-time 15 "$1" 2>/dev/null; }
+
+# json_at <url> <path>: one value from a JSON page, such as versions.stable.
+json_at() {
+  fetch "$1" | node -e '
+    const page = JSON.parse(require("fs").readFileSync(0, "utf8"));
+    console.log(process.argv[1].split(".").reduce((value, key) => value?.[key], page) ?? "");
+  ' "$2" 2>/dev/null | tr -d '\r'
+}
+
+# How a tool was installed, because only that can update it.
+tool_source() {
+  local path
+  path=$(command -v "$1")
+  path=$(readlink -f "$path" 2>/dev/null || echo "$path")
+  case "$path" in
+    */Caskroom/*) path=${path#*/Caskroom/} && echo "cask ${path%%/*}" ;;
+    */Cellar/*) path=${path#*/Cellar/} && echo "formula ${path%%/*}" ;;
+    */versions/node/*/bin/node) echo nvm ;;
+    *WinGet* | "/c/Program Files/"*) echo winget ;;
+    *) echo self ;;
+  esac
+}
+
+# The newest stable version that the tool's own source offers.
+latest_version() {
+  local tool=$1 source=$2 version=""
+  case "$source" in
+    cask\ *) json_at "https://formulae.brew.sh/api/cask/${source#* }.json" version && return ;;
+    formula\ *) json_at "https://formulae.brew.sh/api/formula/${source#* }.json" versions.stable && return ;;
+    winget)
+      version=$(limit 30 winget.exe show --id "$(winget_id "$tool")" --exact --source winget \
+        --accept-source-agreements 2>/dev/null | tr -d '\r' | sed -n 's/^Version: *//p' | head -1)
+      [ -n "$version" ] && echo "$version" && return
+      ;;
+  esac
+  case "$tool" in
+    node) fetch "https://nodejs.org/dist/latest-v$NODE_MAJOR.x/SHASUMS256.txt" ;;
+    uv) json_at https://pypi.org/pypi/uv/json info.version ;;
+    gh) json_at https://api.github.com/repos/cli/cli/releases/latest tag_name ;;
+    claude) json_at https://registry.npmjs.org/-/package/@anthropic-ai/claude-code/dist-tags stable ;;
+    codex) json_at https://registry.npmjs.org/-/package/@openai/codex/dist-tags latest ;;
+    cursor) fetch https://cursor.com/install | grep -oE 'downloads\.cursor\.com/lab/[0-9.]+' ;;
+  esac
+}
+
+check_tool_update() {
+  local tool=$1 bin=$1 have latest source
+  [ "$tool" = cursor ] && bin=$(agent_bin cursor)
+  if ! has "$bin"; then
+    put "update-$tool" warn "not installed; run dev setup"
+    return
+  fi
+  have=$(limit 20 "$bin" --version 2>/dev/null | first_version)
+  if [ "$tool" = node ] && [ "${have%%.*}" != "$NODE_MAJOR" ]; then
+    put update-node warn "$have; the project uses $NODE_MAJOR, so run dev setup"
+    return
+  fi
+  if [ "$tool" = cursor ] && [ -e "$HOME/.cursor/grok-switch.json" ]; then
+    put update-cursor warn "you switched it to Grok Build, so I left it alone"
+    return
+  fi
+  source=$(tool_source "$bin")
+  echo "$source" >"$TMP/update-$tool-source"
+  latest=$(latest_version "$tool" "$source" | first_version)
+  if [ -z "$latest" ] || [ -z "$have" ]; then
+    put "update-$tool" warn "${have:-installed}; couldn't check for a newer version"
+  elif ! newer "$latest" "$have"; then
+    put "update-$tool" ok "$have is the latest"
+  elif [ "$source" = self ] && { [ "$tool" = node ] || [ "$tool" = gh ]; }; then
+    put "update-$tool" warn "$latest is out; you have $have. Update it the way you installed it"
+  else
+    put "update-$tool" todo "$have to $latest"
+  fi
+}
+
+# Plugins from .claude/settings.json, one line per installed copy:
+# <plugin> <scope> <version> <address of the newest plugin.json>
+installed_claude_plugins() {
+  limit 30 claude plugin list --json 2>/dev/null | node -e '
+    const fs = require("fs");
+    const path = require("path");
+    const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+    const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+    const home = process.env.CLAUDE_CONFIG_DIR || path.join(require("os").homedir(), ".claude");
+    const { enabledPlugins = {}, extraKnownMarketplaces = {} } = read(".claude/settings.json");
+    for (const p of JSON.parse(fs.readFileSync(0, "utf8"))) {
+      if (!enabledPlugins[p.id] || (p.projectPath && !same(p.projectPath, process.cwd()))) continue;
+      const [name, market] = p.id.split("@");
+      let folder;
+      try {
+        folder = read(path.join(home, "plugins/marketplaces", market, ".claude-plugin/marketplace.json"))
+          .plugins.find((entry) => entry.name === name).source;
+      } catch {}
+      const repo = extraKnownMarketplaces[market]?.source?.repo;
+      const known = repo && typeof folder === "string";
+      const url = `https://raw.githubusercontent.com/${repo}/HEAD/${path.posix.normalize(folder ?? "")}/.claude-plugin/plugin.json`;
+      console.log(p.id, p.scope, p.version, known ? url : "unknown");
+    }
+  ' 2>/dev/null | tr -d '\r'
+}
+
+check_claude_plugin_updates() {
+  local plugin scope have url latest outdated="" unknown=""
+  has claude || { put update-claude-plugins warn "Claude Code isn't installed; run dev setup" && return; }
+  if [ -n "$(claude_missing_plugins)" ]; then
+    put update-claude-plugins todo "some of the team's plugins are missing"
+    return
+  fi
+  : >"$TMP/update-claude-plugin-list"
+  while read -r plugin scope have url; do
+    latest=$(json_at "$url" version)
+    if [ -z "$latest" ]; then
+      unknown="$unknown ${plugin%@*}"
+    elif newer "$latest" "$have"; then
+      outdated="${outdated:+$outdated, }${plugin%@*} $have to $latest"
+      echo "$plugin $scope" >>"$TMP/update-claude-plugin-list"
+    fi
+  done <<EOF
+$(installed_claude_plugins)
+EOF
+  if [ -n "$outdated" ]; then
+    put update-claude-plugins todo "$outdated"
+  elif [ -n "$unknown" ]; then
+    put update-claude-plugins warn "couldn't check for newer versions of:$unknown"
+  else
+    put update-claude-plugins ok "the latest"
+  fi
+}
+
+check_codex_plugin_updates() {
+  local missing
+  has codex || { put update-codex-plugins warn "Codex isn't installed; run dev setup" && return; }
+  missing=$(codex_plugins | sed -n 's/^missing //p' | tr '\n' ' ')
+  if [ -n "$missing" ]; then
+    put update-codex-plugins todo "the team's version of ${missing% }"
+  else
+    put update-codex-plugins ok "the team's version"
+  fi
+}
+
+# Is this copy of the code behind main? Only asks GitHub, so it changes nothing.
+check_code_update() {
+  local newest branch
+  branch=$(git branch --show-current)
+  newest=$(GIT_TERMINAL_PROMPT=0 limit 20 git ls-remote origin refs/heads/main 2>/dev/null | awk '{ print $1 }')
+  if [ -z "$newest" ]; then
+    put update-code warn "couldn't reach GitHub to check"
+  elif git merge-base --is-ancestor "$newest" HEAD 2>/dev/null; then
+    put update-code ok "has everything in main"
+  elif [ "$branch" = main ]; then
+    put update-code todo "get the newest main"
+  else
+    put update-code warn "main is ahead of your branch. To catch up: git fetch && git merge origin/main"
+  fi
+}
+
+check_updates() {
+  local tool
+  # Reading versions needs Node.js. dev setup installs it.
+  has node || return
+  for tool in node uv gh $AGENTS; do check_tool_update "$tool" & done
+  has_agent claude && check_claude_plugin_updates &
+  has_agent codex && check_codex_plugin_updates &
+  check_code_update &
+  put update-shared ok "come with the code"
+  wait
+}
+
+update_rows() {
+  local agent
+  echo "Your tools"
+  echo "update-node|Node.js"
+  echo "update-uv|uv (Python)"
+  echo "update-gh|GitHub CLI"
+  for agent in $AGENTS; do
+    echo "update-$agent|$(agent_name "$agent")"
+    [ "$agent" = cursor ] || echo "update-$agent-plugins|$(agent_name "$agent") plugins"
+  done
+  echo "This project"
+  echo "update-code|Code"
+  echo "web-deps|Web packages"
+  echo "api-deps|API packages"
+  echo "update-shared|Skills and MCPs"
+}
+
+update_tool() {
+  local tool=$1 name=$2 source python
+  source=$(cat "$TMP/update-$tool-source")
+  title "Updating $name"
+  case "$source" in
+    cask\ *) run brew upgrade --cask "${source#* }" ;;
+    formula\ *) run brew upgrade "${source#* }" ;;
+    winget)
+      run winget.exe upgrade --id "$(winget_id "$tool")" --exact --source winget \
+        --accept-source-agreements --accept-package-agreements
+      ;;
+    nvm)
+      # Carries over tools installed with npm install -g. New terminals use nvm's default.
+      # shellcheck disable=SC1091
+      (
+        old=$(node -v)
+        . "${NVM_DIR:-$HOME/.nvm}/nvm.sh" --no-use
+        nvm install "$NODE_MAJOR" --reinstall-packages-from="$old" || exit 1
+        case "$(nvm version default)" in "v$NODE_MAJOR".*) nvm alias default "$NODE_MAJOR" ;; esac
+        nvm which "$NODE_MAJOR" >"$TMP/new-node"
+      ) || return
+      PATH="$(dirname "$(cat "$TMP/new-node")"):$PATH"
+      note "Open a new terminal to use it."
+      ;;
+    *)
+      case "$tool" in
+        claude) run claude update ;;
+        codex) run codex update ;;
+        # Not "cursor-agent update": that can switch people to Grok Build, another product.
+        cursor) if [ "$OS" = windows ]; then install_cursor; else run_installer https://cursor.com/install bash; fi ;;
+        uv)
+          python="$(dirname "$(command -v uv)")/python3"
+          if uv self update --dry-run >/dev/null 2>&1; then
+            run uv self update
+          elif [ -x "$python" ] && "$python" -m pip show uv >/dev/null 2>&1; then
+            run "$python" -m pip install --quiet --upgrade uv
+          else
+            say "  uv can't update itself here. Update it the way you installed it."
+          fi
+          ;;
+      esac
+      ;;
+  esac
+}
+
+update_claude_plugins() {
+  local plugin scope
+  title "Updating Claude Code plugins"
+  fix_claude_plugins
+  [ -f "$TMP/update-claude-plugin-list" ] || return
+  while read -r plugin scope; do
+    run claude plugin marketplace update "${plugin#*@}" </dev/null
+    run claude plugin update "$plugin" --scope "$scope" </dev/null
+  done <"$TMP/update-claude-plugin-list"
+}
+
 # ---------------------------------------------------------------- commands
 
 pick_saved_or_installed() {
@@ -1217,10 +1500,20 @@ EOF
 }
 
 cmd_status() {
+  local updates id label
   pick_saved_or_installed
   [ "$INTERACTIVE" = 1 ] || say "Checking your setup..."
-  run_all_checks
+  # shellcheck disable=SC2086
+  run_checks tools project updates $AGENTS
   print_report
+  updates=$(blockers update_rows | sed -n 's/^\(update-[^|]*\)|.*: /\1|/p')
+  if [ -n "$updates" ]; then
+    title "Updates available"
+    while IFS='|' read -r id label; do warn "$(printf '%-20s' "$label") $(detail "$id")"; done <<EOF
+$updates
+EOF
+    say "  Run dev update to get them."
+  fi
   [ -n "$AGENTS" ] || warn "No coding agent found. Run dev setup to choose one."
   if [ -z "$(blockers)" ] && [ -n "$AGENTS" ]; then
     title "${GREEN}You're ready to build.${RESET}"
@@ -1299,12 +1592,10 @@ cmd_setup() {
       done
       pending skills && title "Linking shared skills" && fix_skills
       if pending web-deps && has npm; then
-        title "Installing web packages"
-        if (cd web && run npm ci); then good "Web packages installed"; else bad "npm ci failed"; fi
+        install_web_packages
       fi
       if pending api-deps && has uv; then
-        title "Installing API packages"
-        if (cd api && run uv sync --locked); then good "API packages installed"; else bad "uv sync failed"; fi
+        install_api_packages
       fi
       title "Checking .env files"
       create_env_files
@@ -1345,6 +1636,67 @@ cmd_setup() {
   print_report
   [ "${NEW_COMMAND:-0}" = 1 ] && say && say "  Open a new terminal to use the dev command."
   finish
+}
+
+cmd_update() {
+  local agent id label
+  pick_saved_or_installed
+  if [ -z "$AGENTS" ] || ! has node; then
+    bad "Run dev setup first."
+    return 1
+  fi
+  title "Checking for updates"
+  run_checks project updates
+  print_report update_rows
+  if [ -z "$(blockers update_rows)" ]; then
+    if grep -q "couldn't" "$TMP"/update-*; then
+      title "Nothing to update, but some checks didn't work. Try again later."
+      return 1
+    fi
+    title "${GREEN}You're on the latest versions. Nothing to update.${RESET}"
+    return 0
+  fi
+
+  title "I'll update:"
+  blockers update_rows | while IFS='|' read -r id label; do
+    say "    $(printf '%-20s' "${label#*: }") $(detail "$id")"
+  done
+  note "This only changes your computer, not files the team shares."
+  is update-codex todo && note "Updating Codex can stop Codex tasks that are running in the background."
+  if ! ask "Go ahead?"; then
+    say "  Skipped. Nothing was updated."
+    [ "$INTERACTIVE" = 1 ] || say "  To update without being asked: dev update --yes"
+    return 1
+  fi
+
+  if is update-code todo; then
+    title "Getting the newest main"
+    if run git pull --ff-only origin main; then
+      # This script may have changed too, so carry on with the new one.
+      rm -rf "$TMP"
+      exec "$BASH" "$ROOT/dev.sh" update --yes --agent "${AGENTS// /,}"
+    fi
+    bad "Your main couldn't be updated. The message above says why. I'll do the rest."
+  fi
+  if grep -qE '^(cask|formula) ' "$TMP"/update-*-source; then run brew update --quiet; fi
+  is update-node todo && update_tool node Node.js
+  is update-uv todo && update_tool uv uv
+  is update-gh todo && update_tool gh "the GitHub CLI"
+  for agent in $AGENTS; do is "update-$agent" todo && update_tool "$agent" "$(agent_name "$agent")"; done
+  refresh_path
+  pending web-deps && has npm && install_web_packages
+  pending api-deps && has uv && install_api_packages
+  has_agent claude && is update-claude-plugins todo && update_claude_plugins
+  has_agent codex && is update-codex-plugins todo && title "Updating Codex plugins" && fix_codex_plugins
+
+  title "Checking again"
+  run_checks project updates
+  print_report update_rows
+  if [ -n "$(blockers update_rows)" ]; then
+    title "Some updates didn't finish. The messages above say why."
+    return 1
+  fi
+  title "${GREEN}You're up to date.${RESET}"
 }
 
 cmd_login() {
@@ -1497,6 +1849,7 @@ ${BOLD}dev${RESET}: set up and run Dialectic.ai
 
   ${BOLD}dev setup${RESET}            Check everything, install what's missing and sign you in
   ${BOLD}dev status${RESET}           Show what's ready and what isn't; changes nothing
+  ${BOLD}dev update${RESET}           Update your tools, and match the repo's package and plugin versions
   ${BOLD}dev login${RESET}            Sign in to any service you're not connected to
   ${BOLD}dev login${RESET} <service>  Sign in to one service again, such as supabase
   ${BOLD}dev start${RESET}            Run the web app and the API together
@@ -1506,7 +1859,7 @@ ${BOLD}dev${RESET}: set up and run Dialectic.ai
 Options
   --agent claude,codex,cursor   Choose agents without the menu
   --change-agents               Show the agent menu again (setup only)
-  --yes                         Say yes to installs without asking (setup only)
+  --yes                         Say yes to installs without asking (setup and update)
 
 No dev command yet? Use ./dev.sh in its place. On Windows, run it in Git Bash.
 EOF
@@ -1551,6 +1904,7 @@ case "${COMMAND:-help}" in
   help) cmd_help ;;
   setup) cmd_setup ;;
   status) cmd_status ;;
+  update) cmd_update ;;
   login) cmd_login "$SERVICE" ;;
   start) cmd_start ;;
   check) cmd_check ;;

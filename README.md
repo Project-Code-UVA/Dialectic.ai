@@ -34,6 +34,7 @@ afterward. On Windows it works in PowerShell, Command Prompt and Git Bash. Witho
 | --------------------- | -------------------------------------------------------------------- |
 | `dev setup`           | Checks everything, installs what's missing and signs you in          |
 | `dev status`          | Shows what's ready and what isn't; changes nothing                   |
+| `dev update`          | Updates your tools and matches the repo's versions; see below        |
 | `dev login`           | Signs in to any service you're not connected to                      |
 | `dev login <service>` | Signs in to one service again, such as `dev login supabase`          |
 | `dev start`           | Runs the web app (port 3000) and the API (port 8000); Ctrl+C stops both |
@@ -44,7 +45,22 @@ afterward. On Windows it works in PowerShell, Command Prompt and Git Bash. Witho
 | ---------------------- | -------------------------------------------------------------------- |
 | `--agent claude,codex` | Chooses agents without the menu (`claude`, `codex`, `cursor`)        |
 | `--change-agents`      | Shows the agent menu again during setup                              |
-| `--yes`                | Says yes to installs without asking; sign-ins still need you         |
+| `--yes`                | Says yes to installs and updates without asking; sign-ins still need you |
+
+### Staying up to date
+
+`dev status` tells you when something newer is out, and `dev update` gets it. It lists what
+it will change and asks first. It only changes your computer, never a file the team shares:
+
+| What                                                                | Which version you get                                    |
+| ------------------------------------------------------------------- | -------------------------------------------------------- |
+| Node.js, uv, GitHub CLI, your coding agents and Claude Code plugins | The newest stable one (Node.js stays on 24)              |
+| Web and API packages, Codex plugins, skills, MCP servers            | The one in the repo, so all of us have the same          |
+| The code itself                                                     | The newest `main`, if you're on `main`. Other branches are left alone |
+
+Shared versions change through PRs. Dependabot opens them weekly for packages and GitHub
+Actions. Skills, the Playwright MCP server, Codex plugins and the Supabase CLI are bumped by
+hand: see `docs/ai/README.md`.
 
 Setup never asks for keys or prints them. It creates `web/.env.local` and `api/.env`, tells
 you which values are blank and opens the page where you find them. Blank AI keys are only a

@@ -213,6 +213,22 @@ Its instructions are rewritten for Codex's own tools and models.
 - **Two copies.** If you already had another pstack in Codex, its skills show up twice.
   Setup offers to remove it.
 
+## Updating shared versions
+
+`dev update` brings one person's computer up to date and never edits these files. Moving the
+whole team to a newer version is a PR. Dependabot opens it for web and API packages and
+GitHub Actions. It can't read the ones below, so bump them by hand:
+
+| What                  | How                                                                             |
+| --------------------- | ------------------------------------------------------------------------------- |
+| Skills                | `npx skills check -p` lists newer ones, `npx skills update -p` installs them    |
+| Playwright MCP server | Version in `.ai/mcp.servers.json`, then `python3 scripts/sync-mcp.py`           |
+| Codex plugins         | `ref` in `.ai/codex-plugins.json`                                               |
+| Supabase CLI          | Version in `.github/workflows/ci.yml`, `db-deploy.yml` and `AGENTS.md`          |
+
+`skills-lock.json` only records the versions we have. It doesn't follow the skills' own
+repos. Read what changed before merging: skills run with your agent's full permissions.
+
 ## Known quirks
 
 - Cursor may list a skill twice (it reads both `.agents/skills/` and `.claude/skills/`).

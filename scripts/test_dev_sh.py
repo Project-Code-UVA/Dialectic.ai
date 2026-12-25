@@ -34,7 +34,10 @@ LOGINS = ["vercel", "supabase", "render"]
 FAKES = {
     "claude": r"""
 case "$*" in
-  --version) echo "9.9.9 (Claude Code)" ;;
+  --version) echo "$(cat "$S/claude-version" 2>/dev/null || echo 9.9.9) (Claude Code)" ;;
+  update) echo 9.9.10 >"$S/claude-version" ;;
+  "plugin marketplace update cursor-plugins") ;;
+  "plugin update pstack@cursor-plugins --scope user") echo 1.1.0 >"$S/claude-plugin" ;;
   "auth status") [ -f "$S/claude-account" ] ;;
   "auth login") touch "$S/claude-account" ;;
   "mcp get "*)
@@ -43,9 +46,9 @@ case "$*" in
     else echo "  Status: ✔ Connected"; fi ;;
   "mcp login "*) [ -f "$S/claude-trust" ] && touch "$S/claude-$3" ;;
   "plugin list --json")
-    if [ -f "$S/claude-plugin" ]; then echo '[{"id":"pstack@cursor-plugins","scope":"user","enabled":true}]'; else echo "[]"; fi ;;
+    if [ -f "$S/claude-plugin" ]; then echo "[{\"id\":\"pstack@cursor-plugins\",\"scope\":\"user\",\"enabled\":true,\"version\":\"$(cat "$S/claude-plugin")\"}]"; else echo "[]"; fi ;;
   "plugin marketplace add "*) touch "$S/claude-market" ;;
-  "plugin install "*) [ -f "$S/claude-market" ] && touch "$S/claude-plugin" ;;
+  "plugin install "*) [ -f "$S/claude-market" ] && echo 1.0.0 >"$S/claude-plugin" ;;
   "") touch "$S/claude-trust"; echo "fake claude opened" ;;
   *) echo "unexpected: claude $*" >&2; exit 64 ;;
 esac
@@ -64,18 +67,17 @@ case "$*" in
     done
     echo "[$out]" ;;
   "mcp login "*) touch "$S/codex-$3" ;;
-  "plugin list --json")
-    out='{"pluginId":"pdf@openai","version":"1","enabled":true}'
-    [ -f "$S/codex-plugin" ] && out="$out,{\"pluginId\":\"pstack@pstack-claude\",\"version\":\"$(cat "$S/codex-plugin")\",\"enabled\":true}"
-    [ -f "$S/codex-extra" ] && out="$out,{\"pluginId\":\"pstack-for-codex@other\",\"version\":\"0.5.0\",\"enabled\":true}"
-    echo "{\"installed\":[$out]}" ;;
+  # The real one can wait minutes for OpenAI's servers, so dev.sh must not call it.
+  "plugin list"*) exit 64 ;;
   "plugin marketplace add michael-denyer/pstack-claude --ref v"*)
     # Like the real one: refuses a marketplace it already has at another version.
     [ ! -f "$S/codex-market" ] || [ "$(cat "$S/codex-market")" = "${6#v}" ] || exit 1
     echo "${6#v}" >"$S/codex-market" ;;
   "plugin marketplace remove pstack-claude") rm "$S/codex-market" ;;
-  "plugin add pstack@pstack-claude") cp "$S/codex-market" "$S/codex-plugin" ;;
-  "plugin remove pstack-for-codex@other") rm "$S/codex-extra" ;;
+  "plugin add pstack@pstack-claude")
+    mkdir -p "$HOME/.codex/plugins/cache/pstack-claude/pstack/$(cat "$S/codex-market")"
+    printf '\n[plugins."pstack@pstack-claude"]\nenabled = true\n' >>"$HOME/.codex/config.toml" ;;
+  "plugin remove pstack-for-codex@other") sed -i.bak '/pstack-for-codex@other/,$d' "$HOME/.codex/config.toml" ;;
   "") touch "$S/codex-trust"; echo "fake codex opened"
     mkdir -p "$HOME/.codex"
     echo '[hooks.state."pstack@pstack-claude:hooks/codex-hooks.json:session_start:0:0"]' >>"$HOME/.codex/config.toml" ;;
@@ -101,7 +103,9 @@ esac
 """,
     "uv": r"""
 case "$*" in
-  --version) echo "uv 9.9.9" ;;
+  --version) echo "uv $(cat "$S/uv-version" 2>/dev/null || echo 9.9.9)" ;;
+  "self update --dry-run") ;;
+  "self update") cp "$S/latest-uv" "$S/uv-version" ;;
   "sync --locked --check") [ -f .venv/ok ] ;;
   "sync --locked") mkdir -p .venv && touch .venv/ok ;;
   "run uvicorn"*) echo "fake api up"; [ -f "$S/api-crash" ] && exit 1; while :; do sleep 1; done ;;
@@ -119,6 +123,7 @@ esac
 """,
     "gh": r"""
 case "$*" in
+  --version) echo "gh version 9.9.9 (2099-01-01)" ;;
   "auth status"*) [ -f "$S/gh" ] ;;
   "auth login"*) touch "$S/gh" ;;
   "auth setup-git"*) git remote set-url origin "$HOME/origin.git" ;;
@@ -126,10 +131,31 @@ esac
 """,
     # Installing means copying the fake from the shelf into ~/.local/bin.
     "brew": r"""
+case "$*" in
+  "update --quiet") exit ;;
+  "upgrade --cask claude-code") echo 9.9.10 >"$S/claude-version"; exit ;;
+esac
 for name in "$@"; do :; done
 case "$name" in claude-code) name=claude ;; cursor-cli) name=cursor-agent ;; esac
 [ -f "$HOME/broken-$name" ] && { echo "brew: could not download $name"; exit 1; }
 mkdir -p "$HOME/.local/bin" && cp "$HOME/shelf/$name" "$HOME/.local/bin/$name"
+""",
+    # Every web page the tests may need. Nothing here reaches the network.
+    "curl": r"""
+for url in "$@"; do :; done
+latest() { cat "$S/latest-$1" 2>/dev/null || echo "$2"; }
+[ -f "$S/offline" ] && exit 6
+case "$url" in
+  https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt) echo "abc123  node-v$(latest node 24.99.0)-aix-ppc64.tar.gz" ;;
+  https://pypi.org/pypi/uv/json) echo "{\"info\":{\"version\":\"$(latest uv 9.9.9)\"}}" ;;
+  https://api.github.com/repos/cli/cli/releases/latest) echo "{\"tag_name\":\"v$(latest gh 9.9.9)\"}" ;;
+  https://registry.npmjs.org/-/package/@anthropic-ai/claude-code/dist-tags) echo "{\"stable\":\"$(latest claude 9.9.8)\",\"latest\":\"99.0.0\"}" ;;
+  https://registry.npmjs.org/-/package/@openai/codex/dist-tags) echo "{\"latest\":\"$(latest codex 9.9.9)\"}" ;;
+  https://cursor.com/install) echo "DOWNLOAD_URL=https://downloads.cursor.com/lab/$(latest cursor 2099.01.01)-abc/x" ;;
+  https://formulae.brew.sh/api/cask/claude-code.json) echo "{\"version\":\"$(latest claude 9.9.9)\"}" ;;
+  https://raw.githubusercontent.com/cursor/plugins/HEAD/harness/claude/.claude-plugin/plugin.json) echo "{\"version\":\"$(latest plugin 1.0.0)\"}" ;;
+  *) echo "unexpected: curl $*" >&2; exit 22 ;;
+esac
 """,
     "open": 'echo "$*" >>"$S/opened"\n',
     "xdg-open": 'echo "$*" >>"$S/opened"\n',
@@ -148,6 +174,7 @@ WINDOWS_TESTS = {
     "StatusTests.test_no_push_access",
     "StatusTests.test_ready_machine",
     "StatusTests.test_works_from_a_subfolder",
+    "UpdateTests.test_updates_only_what_is_old",
 }
 
 
@@ -182,6 +209,11 @@ class DevShTest(unittest.TestCase):
 
         for name, body in FAKES.items():
             self.write_fake(self.home / "shelf" / name, body)
+        self.have("curl")
+        market = self.home / ".claude/plugins/marketplaces/cursor-plugins/.claude-plugin"
+        market.mkdir(parents=True)
+        (market / "marketplace.json").write_text(
+            json.dumps({"plugins": [{"name": "pstack", "source": "./harness/claude"}]}))
         node = shutil.which("node")
         self.write_fake(self.bin / "node", f'[ "$1" = -v ] && echo v24.99.0 && exit\nexec "{Path(node).as_posix()}" "$@"\n')
 
@@ -241,7 +273,8 @@ class DevShTest(unittest.TestCase):
     def ready_machine(self, *agents):
         """Everything installed, signed in and filled in."""
         self.have("npm", "uv", "gh", "brew", "open", *["cursor-agent" if a == "cursor" else a for a in agents])
-        self.mark("gh", "claude-plugin", "claude-market")
+        self.mark("gh", "claude-market")
+        (self.state / "claude-plugin").write_text("1.0.0")
         if "codex" in agents:
             self.codex_plugin(CODEX_PSTACK)
         for agent in agents:
@@ -256,12 +289,24 @@ class DevShTest(unittest.TestCase):
             self.cursor_app()
             self.cursor_plugins()
 
-    def codex_plugin(self, version, hook=True):
-        for name in ("codex-plugin", "codex-market"):
-            (self.state / name).write_text(version + "\n")
-        config = self.home / ".codex/config.toml"
-        config.parent.mkdir(exist_ok=True)
-        config.write_text('[hooks.state."pstack@pstack-claude:hooks/x:0:0"]\n' if hook else "")
+    def codex_plugin(self, version, hook=True, extra=False):
+        """What Codex keeps on disk about its plugins."""
+        (self.state / "codex-market").write_text(version + "\n")
+        home = self.home / ".codex"
+        shutil.rmtree(home, ignore_errors=True)
+        (home / "plugins/cache/pstack-claude/pstack" / version).mkdir(parents=True)
+        parts = ['[plugins."pstack@pstack-claude"]\nenabled = true', '  [plugins."pdf@openai"]\n  enabled = true',
+                 '[plugins."pstack@off"]\nenabled = false']
+        if hook:
+            parts.append('[hooks.state."pstack@pstack-claude:hooks/x:0:0"]\ntrusted_hash = "x"')
+        if extra:
+            parts.append('[plugins."pstack-for-codex@other"]\nenabled = true')
+        (home / "config.toml").write_text("\n\n".join(parts) + "\n")
+
+    def latest(self, **versions):
+        """What the internet says is the newest version of each tool."""
+        for name, version in versions.items():
+            (self.state / f"latest-{name}").write_text(version)
 
     def cursor_plugins(self):
         for name in ("pstack", "cursor-team-kit"):
@@ -424,7 +469,7 @@ class StatusTests(DevShTest):
 
     def test_missing_codex_plugin(self):
         self.ready_machine("codex")
-        (self.state / "codex-plugin").unlink()
+        shutil.rmtree(self.home / ".codex")
         code, out = self.dev("status", "--agent", "codex")
         self.assertEqual(code, 1)
         self.assertRegex(out, r"✘ Plugins +missing: pstack@pstack-claude")
@@ -439,8 +484,7 @@ class StatusTests(DevShTest):
         code, out = self.dev("status", "--agent", "codex")
         self.assertEqual(code, 1)
         self.assertRegex(out, r"✘ Plugins +missing: pstack@pstack-claude")
-        self.codex_plugin(CODEX_PSTACK)
-        self.mark("codex-extra")
+        self.codex_plugin(CODEX_PSTACK, extra=True)
         code, out = self.dev("status", "--agent", "codex")
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r"! Plugins +installed, but you also have pstack-for-codex@other")
@@ -461,6 +505,117 @@ class StatusTests(DevShTest):
             link.write_text("../.agents/skills")  # what Windows checks out without symlinks
         _, out = self.dev("status", "--agent", "claude")
         self.assertRegex(out, r"✘ Shared skills")
+
+
+class UpdateTests(DevShTest):
+    def tracked_changes(self):
+        return subprocess.run(["git", "status", "--porcelain"], cwd=self.repo, env=self.env,
+                              capture_output=True, text=True).stdout
+
+    def push_main(self, edit):
+        """A teammate merges something into main."""
+        self.git("push", "-q", "origin", "main")
+        start = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, env=self.env,
+                               capture_output=True, text=True).stdout.strip()
+        edit()
+        self.git("commit", "-qam", "newer")
+        self.git("push", "-q", "origin", "main")
+        self.git("reset", "-q", "--hard", start)
+        self.git("update-ref", "refs/remotes/origin/main", start)
+
+    def test_everything_is_the_latest(self):
+        self.ready_machine("claude", "codex", "cursor")
+        self.git("push", "-q", "origin", "main")
+        code, out = self.dev("update", "--agent", "claude,codex,cursor")
+        self.assertEqual(code, 0, out)
+        self.assertIn("You're on the latest versions. Nothing to update.", out)
+        self.assertRegex(out, r"✔ Claude Code +9\.9\.9 is the latest")
+        code, out = self.dev("status", "--agent", "claude,codex,cursor")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("Updates available", out)
+
+    def test_updates_only_what_is_old(self):
+        self.ready_machine("claude", "codex")
+        self.git("push", "-q", "origin", "main")
+        self.latest(uv="9.10.0", claude="9.9.10", plugin="1.1.0")
+        self.codex_plugin("0.0.1")
+        _, out = self.dev("status", "--agent", "claude,codex")
+        self.assertRegex(out, r"Updates available\n  ! uv \(Python\) +9\.9\.9 to 9\.10\.0")
+        code, out = self.dev("update", "--agent", "claude,codex")
+        self.assertEqual(code, 1)
+        self.assertIn("dev update --yes", out)
+        self.assertNotIn("$ ", out)
+        code, out = self.dev("update", "--agent", "claude,codex", "--yes")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(re.findall(r"^  \$ (.*)", out, re.M), [
+            "uv self update", "claude update",
+            "claude plugin marketplace update cursor-plugins",
+            "claude plugin update pstack@cursor-plugins --scope user",
+            f"codex plugin marketplace add michael-denyer/pstack-claude --ref v{CODEX_PSTACK}",
+            "codex plugin add pstack@pstack-claude"])
+        self.assertIn("You're up to date.", out)
+        self.assertEqual(self.tracked_changes(), "")
+
+    def test_uses_homebrew_for_what_homebrew_installed(self):
+        self.ready_machine("claude")
+        self.git("push", "-q", "origin", "main")
+        cask = self.home / "homebrew/Caskroom/claude-code/9.9.9"
+        cask.mkdir(parents=True)
+        (self.bin / "claude").rename(cask / "claude")
+        (self.bin / "claude").symlink_to(cask / "claude")
+        self.latest(claude="9.9.10")
+        code, out = self.dev("update", "--agent", "claude", "--yes")
+        self.assertEqual(code, 0, out)
+        self.assertIn("$ brew upgrade --cask claude-code", out)
+        self.assertNotIn("$ claude update", out)
+
+    def test_gets_main_and_its_packages(self):
+        self.ready_machine("codex")
+        lock = self.repo / "web/package-lock.json"
+        self.push_main(lambda: lock.write_text(re.sub(
+            r'("node_modules/react": \{\s*"version": )"[^"]+"', r'\1"99.0.0"', lock.read_text())))
+        code, out = self.dev("update", "--agent", "codex", "--yes")
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"git pull --ff-only[\s\S]*npm ci[\s\S]*You're up to date")
+        self.assertIn("99.0.0", lock.read_text())
+        self.assertEqual(self.tracked_changes(), "")
+
+    def test_never_moves_a_feature_branch(self):
+        self.ready_machine("codex")
+        self.push_main(lambda: (self.repo / "README.md").write_text("new"))
+        self.git("switch", "-qc", "Me/feature")
+        code, out = self.dev("update", "--agent", "codex", "--yes")
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"! Code +main is ahead of your branch")
+        self.assertNotEqual((self.repo / "README.md").read_text(), "new")
+
+    def test_unsaved_work_on_main_is_kept(self):
+        self.ready_machine("codex")
+        readme = self.repo / "README.md"
+        self.push_main(lambda: readme.write_text("theirs"))
+        readme.write_text("mine")
+        code, out = self.dev("update", "--agent", "codex", "--yes")
+        self.assertEqual(code, 1, out)
+        self.assertIn("Your main couldn't be updated", out)
+        self.assertEqual(readme.read_text(), "mine")
+
+    def test_offline_is_not_the_latest(self):
+        self.ready_machine("codex")
+        self.git("push", "-q", "origin", "main")
+        self.mark("offline")
+        code, out = self.dev("update", "--agent", "codex")
+        self.assertEqual(code, 1, out)
+        self.assertIn("some checks didn't work", out)
+        self.assertNotIn("You're on the latest", out)
+
+    def test_leaves_a_switched_cursor_alone(self):
+        self.ready_machine("cursor")
+        self.git("push", "-q", "origin", "main")
+        self.latest(cursor="2100.01.01")
+        (self.home / ".cursor/grok-switch.json").write_text("{}")
+        code, out = self.dev("update", "--agent", "cursor")
+        self.assertEqual(code, 0, out)
+        self.assertIn("switched it to Grok Build", out)
 
 
 class CommandTests(DevShTest):
@@ -686,8 +841,7 @@ class SetupTests(DevShTest):
 
     def test_replaces_other_codex_pstacks(self):
         self.ready_machine("codex")
-        self.codex_plugin("0.0.1", hook=False)
-        self.mark("codex-extra")
+        self.codex_plugin("0.0.1", hook=False, extra=True)
         code, out = self.talk(["setup", "--agent", "codex"], [
             (r"Add a dev command", "n" + self.ENTER),
             (r"Codex plugins this repo uses[\s\S]*Go ahead\?", self.ENTER),
@@ -696,15 +850,15 @@ class SetupTests(DevShTest):
             (r"You're ready to build", ""),
         ])
         self.assertReady(code, out)
-        self.assertEqual((self.state / "codex-plugin").read_text().strip(), CODEX_PSTACK)
-        self.assertFalse((self.state / "codex-extra").exists())
+        self.assertTrue((self.home / ".codex/plugins/cache/pstack-claude/pstack" / CODEX_PSTACK).exists())
+        self.assertNotIn("pstack-for-codex", (self.home / ".codex/config.toml").read_text())
 
     def test_yes_never_removes_a_plugin(self):
         self.ready_machine("codex")
-        self.mark("codex-extra")
+        self.codex_plugin(CODEX_PSTACK, extra=True)
         code, out = self.dev("setup", "--agent", "codex", "--yes")
         self.assertEqual(code, 0, out)
-        self.assertTrue((self.state / "codex-extra").exists())
+        self.assertIn("pstack-for-codex", (self.home / ".codex/config.toml").read_text())
 
     def test_cursor_app_sign_in(self):
         self.ready_machine("cursor")
