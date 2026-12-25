@@ -728,7 +728,7 @@ install_codex() {
 install_cursor() {
   if [ "$OS" = windows ]; then
     # shellcheck disable=SC2016
-    run windows_powershell -NoProfile -ExecutionPolicy Bypass -Command \
+    run env -u PSModulePath powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \
       "irm 'https://cursor.com/install?win32=true' | iex"
   elif has brew; then
     run brew install --cask cursor-cli
@@ -945,6 +945,7 @@ set_git_identity() {
   [ "$INTERACTIVE" = 1 ] || return
   title "Git identity"
   say "  Git puts a name and email on each commit. Use the email on your GitHub account."
+  note "Press Enter to leave one blank for now."
   name=$(git config user.name)
   email=$(git config user.email)
   [ -n "$name" ] || { printf '  Your name: ' && read -r name; }
