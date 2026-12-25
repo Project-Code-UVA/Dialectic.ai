@@ -53,6 +53,8 @@ CLAUDE.local.md                Your personal Claude overrides (gitignored)
 .ai/mcp.servers.json           The ONLY place MCP servers are defined
 scripts/sync-mcp.py            Generates the three MCP configs; --check mode for CI
 scripts/setup-ai.py            One-time setup: skills symlink, .gitignore, .gitattributes
+dev.sh                         Setup, status, sign-in, start and check commands
+scripts/test_dev_sh.py         Tests for dev.sh
 scripts/check-ci-wiring.py     Fails CI if a job isn't covered by the ci-passed gate
 .github/workflows/ci.yml       All PR checks, plus the ci-passed gate
 
@@ -84,6 +86,11 @@ Keep shared skills portable: the `SKILL.md` frontmatter should have only `name` 
 `description`, and any scripts inside a skill should be Python or Node, not bash.
 
 ## One-time setup (each person)
+
+Run `./dev.sh setup` from the repo root (see the root `README.md`). It does everything in
+this section and the "First-use steps" below. It reads the server list from
+`.ai/mcp.servers.json` and the plugin list from `.claude/settings.json`, so new ones are
+picked up without changing the script. The manual steps are here in case it can't.
 
 Everyone needs Node.js 24, Python 3 and [uv](https://docs.astral.sh/uv/). On Mac/Linux
 the Python command is `python3`; on Windows it is `python` (or `py`).
@@ -192,6 +199,7 @@ needs a pre-registered public client ID (like Render), set `oauth_client_ids` pe
   `.claude/settings.json` is valid JSON, and `CLAUDE.md` contains only `@AGENTS.md`.
 - `wire-config`: every job in `ci.yml` is listed in `ci-passed.needs`, and no other
   workflow runs on pull requests (`uv run scripts/check-ci-wiring.py`).
+- `dev-script`: tests `dev.sh` on macOS and Windows with fake tools and accounts.
 - `web`, `api`, `db`: lint, typecheck, format, tests and build for each part of the app;
   `db` applies all migrations to a throwaway Supabase.
 - `ci-passed`: succeeds only if every job above succeeded. The "Main PR Ruleset" requires

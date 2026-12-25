@@ -1,0 +1,642 @@
+#!/usr/bin/env python3
+"""Tests for dev.sh. Run from anywhere: python3 scripts/test_dev_sh.py
+
+Each test copies the repo's files into a temporary clone with its own home folder and
+puts fake versions of claude, codex, cursor-agent, gh, brew, npm and uv first on PATH.
+The fakes remember what was "installed", "approved" and "signed in" as files under
+~/state, so a whole setup can run without touching real accounts or the network.
+
+Windows has no pseudo-terminal in Python, so the interactive tests are skipped there.
+"""
+import os
+import re
+import select
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+WINDOWS = os.name == "nt"
+BASH = os.environ.get("DEV_TEST_BASH") or (
+    r"C:\Program Files\Git\bin\bash.exe" if WINDOWS else "/bin/bash"
+)
+SERVERS = ["playwright", "vercel", "supabase", "render"]
+LOGINS = ["vercel", "supabase", "render"]
+
+FAKES = {
+    "claude": r"""
+case "$*" in
+  --version) echo "9.9.9 (Claude Code)" ;;
+  "auth status") [ -f "$S/claude-account" ] ;;
+  "auth login") touch "$S/claude-account" ;;
+  "mcp get "*)
+    if [ ! -f "$S/claude-trust" ]; then echo "  Status: ⏸ Pending approval (run claude here)"
+    elif [ "$3" != playwright ] && [ ! -f "$S/claude-$3" ]; then echo "  Status: ! Needs authentication"
+    else echo "  Status: ✔ Connected"; fi ;;
+  "mcp login "*) [ -f "$S/claude-trust" ] && touch "$S/claude-$3" ;;
+  "plugin list --json")
+    if [ -f "$S/claude-plugin" ]; then echo '[{"id":"pstack@cursor-plugins","scope":"user","enabled":true}]'; else echo "[]"; fi ;;
+  "plugin marketplace add "*) touch "$S/claude-market" ;;
+  "plugin install "*) [ -f "$S/claude-market" ] && touch "$S/claude-plugin" ;;
+  "") touch "$S/claude-trust"; echo "fake claude opened" ;;
+  *) echo "unexpected: claude $*" >&2; exit 64 ;;
+esac
+""",
+    "codex": r"""
+case "$*" in
+  --version) echo "codex-cli 9.9.9" ;;
+  "login status") [ -f "$S/codex-account" ] ;;
+  login) touch "$S/codex-account" ;;
+  "mcp list --json")
+    [ -f "$S/codex-trust" ] || { echo "[]"; exit; }
+    out='{"name":"playwright","enabled":true,"auth_status":"unsupported"}'
+    for n in vercel supabase render; do
+      a=not_logged_in; [ -f "$S/codex-$n" ] && a=o_auth
+      out="$out,{\"name\":\"$n\",\"enabled\":true,\"auth_status\":\"$a\"}"
+    done
+    echo "[$out]" ;;
+  "mcp login "*) touch "$S/codex-$3" ;;
+  "") touch "$S/codex-trust"; echo "fake codex opened" ;;
+  *) echo "unexpected: codex $*" >&2; exit 64 ;;
+esac
+""",
+    "cursor-agent": r"""
+case "$*" in
+  --version) echo "2099.01.01" ;;
+  status) if [ -f "$S/cursor-account" ]; then echo "✓ Logged in as someone"; else echo "Not logged in"; fi ;;
+  login) touch "$S/cursor-account" ;;
+  "mcp list")
+    for n in playwright vercel supabase render; do
+      if [ ! -f "$S/cursor-ok-$n" ]; then echo "$n: not loaded (needs approval)"
+      elif [ "$n" != playwright ] && [ ! -f "$S/cursor-$n" ]; then echo "$n: requires_authentication"
+      else echo "$n: ready"; fi
+    done ;;
+  "mcp enable "*) touch "$S/cursor-ok-$3" ;;
+  "mcp login "*) touch "$S/cursor-$3" ;;
+  *) echo "unexpected: cursor-agent $*" >&2; exit 64 ;;
+esac
+""",
+    "uv": r"""
+case "$*" in
+  --version) echo "uv 9.9.9" ;;
+  "sync --locked --check") [ -f .venv/ok ] ;;
+  "sync --locked") mkdir -p .venv && touch .venv/ok ;;
+  "run uvicorn"*) echo "fake api up"; [ -f "$S/api-crash" ] && exit 1; while :; do sleep 1; done ;;
+  run*) if [ -f "$S/fail-pytest" ] && [ "$2" = pytest ]; then echo "1 failed: test_example"; exit 1; fi ;;
+  *) echo "unexpected: uv $*" >&2; exit 64 ;;
+esac
+""",
+    "npm": r"""
+case "$*" in
+  ci) mkdir -p node_modules && cp package-lock.json node_modules/.package-lock.json ;;
+  "run dev"*) echo "fake web up"; while :; do sleep 1; done ;;
+  run*|test) ;;
+  *) echo "unexpected: npm $*" >&2; exit 64 ;;
+esac
+""",
+    "gh": r"""
+case "$*" in
+  "auth status"*) [ -f "$S/gh" ] ;;
+  "auth login"*) touch "$S/gh" ;;
+  "auth setup-git"*) git remote set-url origin "$HOME/origin.git" ;;
+esac
+""",
+    # Installing means copying the fake from the shelf into ~/.local/bin.
+    "brew": r"""
+for name in "$@"; do :; done
+case "$name" in claude-code) name=claude ;; cursor-cli) name=cursor-agent ;; esac
+[ -f "$HOME/broken-$name" ] && { echo "brew: could not download $name"; exit 1; }
+mkdir -p "$HOME/.local/bin" && cp "$HOME/shelf/$name" "$HOME/.local/bin/$name"
+""",
+    "open": 'echo "$*" >>"$S/opened"\n',
+}
+
+
+def slug(path):
+    return re.sub(r"[^A-Za-z0-9]+", "-", str(path)).strip("-")
+
+
+class DevShTest(unittest.TestCase):
+    def setUp(self):
+        # realpath: macOS temp folders sit behind a symlink, and dev.sh reports real paths.
+        self.base = Path(os.path.realpath(tempfile.mkdtemp(prefix="dev-sh-")))
+        self.addCleanup(shutil.rmtree, self.base, ignore_errors=True)
+        self.home = self.base / "home dir"  # a space, as in many Windows user names
+        self.repo = self.home / "code" / "dialectic"
+        self.bin = self.base / "bin"
+        self.state = self.home / "state"
+        for folder in (self.repo, self.bin, self.state, self.home / "shelf"):
+            folder.mkdir(parents=True)
+        files = subprocess.run(
+            ["git", "ls-files", "-co", "--exclude-standard", "-z"],
+            cwd=ROOT, capture_output=True, check=True,
+        ).stdout.decode().split("\0")
+        for name in filter(None, files):
+            source, target = ROOT / name, self.repo / name
+            if name == ".claude/skills" or not source.exists():
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+        if not WINDOWS:
+            (self.repo / ".claude/skills").symlink_to("../.agents/skills")
+
+        for name, body in FAKES.items():
+            self.write_fake(self.home / "shelf" / name, body)
+        node = shutil.which("node")
+        self.write_fake(self.bin / "node", f'exec "{Path(node).as_posix()}" "$@"\n')
+
+        system = os.environ["PATH"] if WINDOWS else "/usr/bin:/bin:/usr/sbin:/sbin"
+        self.env = {
+            **{k: v for k, v in os.environ.items() if k in ("SYSTEMROOT", "TEMP", "TMP", "LANG", "PATHEXT")},
+            "HOME": str(self.home),
+            "PATH": str(self.bin) + os.pathsep + system,
+            "SHELL": "/bin/zsh",
+            "TERM": "xterm",
+            "LC_ALL": "C.UTF-8" if not sys.platform == "darwin" else "en_US.UTF-8",
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+        if WINDOWS:
+            self.env["LOCALAPPDATA"] = str(self.home / "AppData")
+            self.env["USERPROFILE"] = str(self.home)
+
+        self.git("init", "-q", "--bare", str(self.home / "origin.git"))
+        self.git("init", "-q", "-b", "main")
+        self.git("remote", "add", "origin", str(self.home / "origin.git"))
+        self.git("config", "--global", "user.name", "Test Person")
+        self.git("config", "--global", "user.email", "test@example.com")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "start")
+
+    # -- building a machine ------------------------------------------------
+
+    def write_fake(self, path, body):
+        text = '#!/usr/bin/env bash\nS="$HOME/state"\n' + body.lstrip("\n")
+        path.write_text(text, encoding="utf-8", newline="\n")
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+    def git(self, *args):
+        subprocess.run(["git", *args], cwd=self.repo, env=self.env, check=True, capture_output=True)
+
+    def have(self, *names):
+        for name in names:
+            shutil.copy2(self.home / "shelf" / name, self.bin / name)
+
+    def mark(self, *names):
+        for name in names:
+            (self.state / name).touch()
+
+    def fill_env(self, api_keys=True):
+        for example, target in (("web/.env.example", "web/.env.local"), ("api/.env.example", "api/.env")):
+            text = (self.repo / example).read_text()
+            if not api_keys:
+                (self.repo / target).write_text(re.sub(
+                    r"^(DATABASE_URL|\w*SUPABASE\w*)=$", r"\1=secret-value", text, flags=re.M))
+            else:
+                (self.repo / target).write_text(re.sub(r"^(\w+)=$", r"\1=secret-value", text, flags=re.M))
+
+    def ready_machine(self, *agents):
+        """Everything installed, signed in and filled in."""
+        self.have("npm", "uv", "gh", "brew", "open", *["cursor-agent" if a == "cursor" else a for a in agents])
+        self.mark("gh", "claude-plugin", "claude-market")
+        for agent in agents:
+            self.mark(f"{agent}-account", f"{agent}-trust", *[f"{agent}-{s}" for s in LOGINS],
+                      *[f"{agent}-ok-{s}" for s in SERVERS])
+        (self.repo / "web/node_modules").mkdir(exist_ok=True)
+        shutil.copy2(self.repo / "web/package-lock.json", self.repo / "web/node_modules/.package-lock.json")
+        (self.repo / "api/.venv").mkdir(exist_ok=True)
+        (self.repo / "api/.venv/ok").touch()
+        self.fill_env()
+        if "cursor" in agents:
+            self.cursor_app()
+
+    def cursor_app(self, needs_login=()):
+        mcps = self.home / ".cursor/projects" / slug(self.repo.as_posix()) / "mcps"
+        for server in SERVERS:
+            folder = mcps / f"project-0-{self.repo.name}-{server}"
+            (folder / "tools").mkdir(parents=True, exist_ok=True)
+            status = folder / "STATUS.md"
+            if server in needs_login:
+                status.write_text("The MCP server needs authentication.")
+            elif status.exists():
+                status.unlink()
+
+    # -- running dev.sh ----------------------------------------------------
+
+    def dev(self, *args, cwd=None):
+        done = subprocess.run(
+            [BASH, str(self.repo / "dev.sh"), *args], cwd=cwd or self.repo, env=self.env,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120,
+        )
+        return done.returncode, done.stdout.decode("utf-8", "replace")
+
+    def talk(self, args, script, timeout=60, on=None):
+        """Run in a pseudo-terminal, answering each (pattern, keys) pair in order."""
+        import pty
+
+        pid, fd = pty.fork()
+        if pid == 0:
+            # Background jobs ignore Ctrl+C, and that would carry over to dev.sh.
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
+            os.chdir(self.repo)
+            os.execve(BASH, [BASH, "dev.sh", *args], self.env)
+        output, position, steps, deadline = "", 0, list(script), time.time() + timeout
+        code = None
+        try:
+            while time.time() < deadline:
+                if select.select([fd], [], [], 0.1)[0]:
+                    try:
+                        chunk = os.read(fd, 65536)
+                    except OSError:
+                        chunk = b""
+                    if not chunk:
+                        break
+                    output += re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", chunk.decode("utf-8", "replace"))
+                while steps:
+                    found = re.search(steps[0][0], output[position:])
+                    if not found:
+                        break
+                    position += found.end()
+                    answer = steps.pop(0)[1]
+                    if callable(answer):
+                        answer = answer() or ""
+                    time.sleep(0.05)
+                    os.write(fd, answer.encode())
+            else:
+                os.kill(pid, 9)
+                self.fail(f"timed out waiting for {steps[:1]}\n{output[-3000:]}")
+        finally:
+            _, status = os.waitpid(pid, 0)
+            code = os.waitstatus_to_exitcode(status)
+            os.close(fd)
+        self.assertFalse(steps, f"never asked {steps[:1]}\n{output[-3000:]}")
+        return code, output
+
+    def assertReady(self, code, output):
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("✘", output.split("Final check")[-1])
+
+
+class StatusTests(DevShTest):
+    def test_ready_machine(self):
+        self.ready_machine("claude", "codex", "cursor")
+        code, out = self.dev("status", "--agent", "claude,codex,cursor")
+        self.assertEqual(code, 0, out)
+        self.assertIn("You're ready to build", out)
+        self.assertNotIn("✘", out)
+
+    def test_works_from_a_subfolder(self):
+        self.ready_machine("codex")
+        code, out = self.dev("status", "--agent", "codex", cwd=self.repo / "web" / "app")
+        self.assertEqual(code, 0, out)
+
+    def test_status_changes_nothing(self):
+        self.have("npm", "uv", "claude", "codex", "cursor-agent", "gh")
+        listing = lambda: sorted(
+            (str(p), p.lstat().st_mtime_ns) for p in self.home.rglob("*") if p.is_file())
+        before = listing()
+        code, _ = self.dev("status")
+        self.assertEqual(code, 1)
+        self.assertEqual(before, listing())
+
+    def test_names_blank_keys_without_values(self):
+        self.ready_machine("codex")
+        self.fill_env(api_keys=False)
+        code, out = self.dev("status", "--agent", "codex")
+        self.assertEqual(code, 0, out)  # AI keys are a warning, not a blocker
+        self.assertIn("EXA_API_KEY", out)
+        self.assertNotIn("secret-value", out)
+
+    def test_blank_supabase_value_blocks(self):
+        self.ready_machine("codex")
+        env = self.repo / "api/.env"
+        env.write_text(re.sub(r"^DATABASE_URL=.*$", 'DATABASE_URL=""', env.read_text(), flags=re.M))
+        code, out = self.dev("status", "--agent", "codex")
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"✘ api/\.env +blank: DATABASE_URL")
+
+    def test_each_service_reported_separately(self):
+        for agent in ("claude", "codex", "cursor"):
+            with self.subTest(agent):
+                self.ready_machine(agent)
+                (self.state / f"{agent}-render").unlink()
+                code, out = self.dev("status", "--agent", agent)
+                self.assertEqual(code, 1, out)
+                self.assertRegex(out, r"✘ Render server +needs sign-in")
+                self.assertRegex(out, r"✔ Supabase server")
+
+    def test_outdated_web_packages(self):
+        self.ready_machine("codex")
+        installed = self.repo / "web/node_modules/.package-lock.json"
+        installed.write_text(re.sub(
+            r'("node_modules/next": \{\s*"version": ")[^"]+', r"\g<1>0.0.1", installed.read_text()))
+        code, out = self.dev("status", "--agent", "codex")
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"✘ Web packages +out of date")
+
+    def test_no_push_access(self):
+        self.ready_machine("codex")
+        self.git("remote", "set-url", "origin", str(self.home / "missing.git"))
+        code, out = self.dev("status", "--agent", "codex")
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"✘ GitHub access")
+
+    def test_push_check_sends_nothing(self):
+        self.ready_machine("codex")
+        self.dev("status", "--agent", "codex")
+        refs = subprocess.run(["git", "for-each-ref"], cwd=self.home / "origin.git",
+                              env=self.env, capture_output=True, text=True).stdout
+        self.assertEqual(refs, "")
+
+    @unittest.skipIf(WINDOWS, "a Windows runner has its own Node on the registry PATH")
+    def test_empty_machine(self):
+        (self.bin / "node").unlink()
+        self.have("brew")
+        code, out = self.dev("status", "--agent", "claude")
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"✘ Node\.js +not installed")
+        self.assertRegex(out, r"· Web packages +needs Node\.js first")
+        self.assertNotIn("command not found", out)
+
+    @unittest.skipIf(WINDOWS, "a Windows runner has its own Node on the registry PATH")
+    def test_old_node(self):
+        self.ready_machine("codex")
+        self.write_fake(self.bin / "node", "echo v18.20.0\n")
+        _, out = self.dev("status", "--agent", "codex")
+        self.assertRegex(out, r"✘ Node\.js +v18\.20\.0 is too old")
+
+    def test_broken_skills_link(self):
+        self.ready_machine("claude")
+        link = self.repo / ".claude/skills"
+        if link.is_symlink():
+            link.unlink()
+        if not link.exists():
+            link.write_text("../.agents/skills")  # what Windows checks out without symlinks
+        _, out = self.dev("status", "--agent", "claude")
+        self.assertRegex(out, r"✘ Shared skills")
+
+
+class CommandTests(DevShTest):
+    def test_help(self):
+        for args in ([], ["help"], ["--help"]):
+            code, out = self.dev(*args)
+            self.assertEqual(code, 0)
+            for command in ("setup", "status", "login", "start", "check", "help"):
+                self.assertIn(f"dev {command}", out)
+
+    def test_mistakes(self):
+        for args, message in (
+            (["nope"], "Unknown command: nope"),
+            (["status", "--nope"], "Unknown option: --nope"),
+            (["status", "--agent", "vim"], "Unknown agent: vim"),
+            (["status", "--agent"], "--agent needs a value"),
+        ):
+            code, out = self.dev(*args)
+            self.assertEqual(code, 2, out)
+            self.assertIn(message, out)
+
+    def test_setup_without_a_terminal_needs_an_agent(self):
+        code, out = self.dev("setup")
+        self.assertEqual(code, 2)
+        self.assertIn("--agent", out)
+
+    def test_check_passes_and_fails(self):
+        self.ready_machine("codex")
+        code, out = self.dev("check")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Everything passed", out)
+        self.mark("fail-pytest")
+        code, out = self.dev("check")
+        self.assertEqual(code, 1, out)
+        self.assertIn("api-tests failed", out)
+        self.assertIn("1 failed: test_example", out)
+
+    def test_start_stops_both_when_one_crashes(self):
+        self.ready_machine("codex")
+        self.mark("api-crash")
+        code, out = self.dev("start")
+        if "already using port" in out:
+            self.skipTest("ports 3000 or 8000 are in use here")
+        self.assertEqual(code, 1, out)
+        self.assertIn("stopped by itself", out)
+
+    def test_yes_installs_without_a_terminal(self):
+        self.have("brew", "npm", "gh", "open")
+        self.mark("gh")
+        if WINDOWS:
+            self.skipTest("Windows installs with winget")
+        code, out = self.dev("setup", "--agent", "codex", "--yes")
+        self.assertEqual(code, 1)  # sign-ins still need a person
+        self.assertTrue((self.home / ".local/bin/codex").exists(), out)
+        self.assertTrue((self.repo / "api/.venv/ok").exists(), out)
+        self.assertIn("NEXT_PUBLIC_SUPABASE_URL=https://", (self.repo / "web/.env.local").read_text())
+        self.assertIn("so I skipped it", out)
+        self.assertEqual(self.committed_changes(), "")
+
+    def committed_changes(self):
+        return subprocess.run(["git", "status", "--short"], cwd=self.repo, env=self.env,
+                              capture_output=True, text=True).stdout
+
+
+@unittest.skipIf(WINDOWS, "needs a pseudo-terminal")
+class SetupTests(DevShTest):
+    ENTER = "\r"
+
+    def paste_supabase_values(self):
+        web, api = self.repo / "web/.env.local", self.repo / "api/.env"
+        web.write_text(web.read_text().replace("PUBLISHABLE_KEY=", "PUBLISHABLE_KEY=sb_test"))
+        api.write_text(api.read_text().replace("DATABASE_URL=", "DATABASE_URL=postgres://x"))
+        return self.ENTER
+
+    def test_new_teammate_with_claude(self):
+        """Nothing installed at all, down to Node, and nothing signed in."""
+        (self.bin / "node").unlink()
+        self.have("brew", "open")
+        self.git("remote", "set-url", "origin", str(self.home / "missing.git"))
+        node = Path(shutil.which("node")).as_posix()
+        nvm = self.home / ".nvm"
+        nvm.mkdir()
+        (nvm / "nvm.sh").write_text(
+            'nvm() { d="$HOME/.nvm/versions/node/v24.99.0/bin"; mkdir -p "$d"; '
+            f"printf '#!/bin/sh\\nexec \"{node}\" \"$@\"\\n' >\"$d/node\"; "
+            'cp "$HOME/shelf/npm" "$d/npm"; chmod +x "$d/node"; }\n')
+        enter = self.ENTER
+        code, out = self.talk(["setup"], [
+            (r"Which coding agents", " " + enter),
+            (r"Add a dev command", enter),
+            (r"Go ahead\?", enter),
+            (r"Press Enter to open the files", enter),
+            (r"once you've saved", self.paste_supabase_values),
+            (r"Press Enter to sign in to GitHub", enter),
+            (r"sign in to your Claude Code account", enter),
+            (r"Press Enter to open Claude Code", enter),
+            (r"open the Vercel sign-in for Claude Code", enter),
+            (r"open the Supabase sign-in for Claude Code", enter),
+            (r"open the Render sign-in for Claude Code", enter),
+            (r"You're ready to build", ""),
+        ])
+        self.assertReady(code, out)
+        self.assertIn("supabase.com/dashboard/project/", (self.state / "opened").read_text())
+        self.assertIn("function dev", (self.home / ".zshrc").read_text())
+
+        code, out = self.talk(["setup"], [])
+        self.assertEqual(code, 0, out)
+        self.assertIn("You're already set up", out)
+
+    def test_codex_and_cursor_with_arrow_keys(self):
+        self.ready_machine("codex", "cursor")
+        for path in self.state.iterdir():
+            if path.name.startswith(("codex-", "cursor-")):
+                path.unlink()
+        down, enter = "\x1b[B", self.ENTER
+        code, out = self.talk(["setup"], [
+            (r"Which coding agents", down + " " + down + " " + enter),
+            (r"Add a dev command", "n" + enter),
+            (r"sign in to your Codex account", enter),
+            (r"Press Enter to open Codex", enter),
+            *[(rf"open the {s.title()} sign-in for Codex", enter) for s in LOGINS],
+            (r"sign in to your Cursor account", enter),
+            (r"Approve them\?", enter),
+            *[(rf"open the {s.title()} sign-in for Cursor", enter) for s in LOGINS],
+            (r"You're ready to build", ""),
+        ])
+        self.assertReady(code, out)
+        self.assertNotIn("Claude Code\n", out.split("Checking what you already have")[1])
+        self.assertFalse((self.home / ".zshrc").exists())
+
+    def test_declining_everything_changes_nothing(self):
+        self.have("brew", "npm")
+        enter = self.ENTER
+        code, out = self.talk(["setup", "--agent", "codex"], [
+            (r"Add a dev command", "n" + enter),
+            (r"Go ahead\?", "n" + enter),
+            (r"Nothing was installed", ""),
+            (r"Still to do", ""),
+        ])
+        self.assertEqual(code, 1, out)
+        self.assertFalse((self.home / ".local").exists())
+        self.assertFalse((self.repo / "web/node_modules").exists())
+        self.assertFalse((self.repo / "api/.env").exists())
+
+    def test_one_failed_install_does_not_stop_the_rest(self):
+        self.have("brew", "npm", "gh", "open")
+        self.mark("gh")
+        self.fill_env()
+        (self.home / "broken-codex").touch()
+        code, out = self.talk(["setup", "--agent", "codex"], [
+            (r"Add a dev command", "n" + self.ENTER),
+            (r"Go ahead\?", self.ENTER),
+            (r"Codex didn't install", ""),
+            (r"API packages installed", ""),
+            (r"Still to do", ""),
+        ])
+        self.assertEqual(code, 1, out)
+
+    def test_skipping_a_sign_in(self):
+        self.ready_machine("claude")
+        (self.state / "claude-render").unlink()
+        code, out = self.talk(["login"], [(r"open the Render sign-in", "s" + self.ENTER)])
+        self.assertEqual(code, 1, out)
+        self.assertIn("Render", out.split("Still not connected")[1])
+
+    def test_login_again_to_one_service(self):
+        self.ready_machine("claude")
+        code, out = self.talk(["login", "vercel"], [(r"open the Vercel sign-in", self.ENTER)])
+        self.assertEqual(code, 0, out)
+        code, out = self.talk(["login", "nope"], [])
+        self.assertEqual(code, 2, out)
+
+    def test_ctrl_c_during_setup(self):
+        self.ready_machine("codex")
+        (self.state / "codex-render").unlink()
+        code, out = self.talk(["setup", "--agent", "codex"], [(r"Add a dev command", "\x03")])
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("pick up where you left off", out)
+
+    def test_start_and_ctrl_c(self):
+        self.ready_machine("codex")
+        code, out = self.talk(["start"], [(r"fake (api|web) up", ""), (r"fake (api|web) up", "\x03")])
+        self.assertEqual(code, 0, out)
+        left = subprocess.run(["pgrep", "-f", str(self.bin)], capture_output=True, text=True).stdout
+        self.assertEqual(left, "", "servers were left running")
+
+    def test_cursor_app_sign_in(self):
+        self.ready_machine("cursor")
+        if not Path("/Applications/Cursor.app").exists():
+            self.skipTest("the Cursor app isn't installed here")
+        self.cursor_app(needs_login=["render"])
+        code, out = self.talk(["setup", "--agent", "cursor"], [
+            (r"Add a dev command", "n" + self.ENTER),
+            (r"open this project in the Cursor app", self.ENTER),
+            (r"once every server shows", lambda: self.cursor_app() or self.ENTER),
+            (r"You're ready to build", ""),
+        ])
+        self.assertReady(code, out)
+
+    def test_repairs_a_broken_skills_link(self):
+        self.ready_machine("codex")
+        link = self.repo / ".claude/skills"
+        link.unlink()
+        link.write_text("../.agents/skills")
+        code, out = self.talk(["setup", "--agent", "codex"], [
+            (r"Add a dev command", "n" + self.ENTER), (r"Go ahead\?", self.ENTER)])
+        self.assertEqual(code, 0, out)
+        self.assertTrue(link.is_symlink())
+
+    def test_never_deletes_a_real_skills_folder(self):
+        self.ready_machine("codex")
+        link = self.repo / ".claude/skills"
+        link.unlink()
+        link.mkdir()
+        (link / "mine.md").write_text("keep me")
+        code, out = self.talk(["setup", "--agent", "codex"], [
+            (r"Add a dev command", "n" + self.ENTER), (r"Go ahead\?", self.ENTER)])
+        self.assertEqual(code, 1, out)
+        self.assertEqual((link / "mine.md").read_text(), "keep me")
+
+
+@unittest.skipIf(WINDOWS, "zsh and bash profiles")
+class ShellCommandTests(DevShTest):
+    def add_command(self):
+        return self.talk(["setup", "--agent", "codex"], [(r"Add a dev command", "\r")])
+
+    def test_profile_keeps_everything_else(self):
+        self.ready_machine("codex")
+        profile = self.home / ".zshrc"
+        profile.write_text("export MINE=1\n")
+        self.add_command()
+        once = profile.read_text()
+        self.assertTrue(once.startswith("export MINE=1\n"))
+        # Running it again replaces the block instead of adding another.
+        profile.write_text(once.replace("dialectic dev command", "dialectic dev command", 1))
+        self.assertEqual(once.count("function dev"), 1)
+
+    def test_command_runs_from_anywhere_in_the_repo(self):
+        self.ready_machine("codex")
+        self.add_command()
+        for shell in ("zsh", "bash"):
+            if not shutil.which(shell):
+                continue
+            def run(folder):
+                return subprocess.run(
+                    [shell, "-c", f'. "{self.home}/.zshrc"; dev help'], cwd=folder,
+                    env=self.env, capture_output=True, text=True, timeout=30)
+            self.assertIn("dev setup", run(self.repo / "web/app").stdout)
+            outside = run(self.home)
+            self.assertEqual(outside.returncode, 1)
+            self.assertIn("inside the Dialectic.ai repo", outside.stderr)
+
+
+if __name__ == "__main__":
+    # Each class runs in its own process, side by side, unless one is named.
+    if len(sys.argv) > 1:
+        unittest.main()
+    classes = ["StatusTests", "CommandTests", "SetupTests", "ShellCommandTests"]
+    running = [(name, subprocess.Popen([sys.executable, __file__, name])) for name in classes]
+    failed = [name for name, process in running if process.wait() != 0]
+    sys.exit(f"Failed: {', '.join(failed)}" if failed else 0)
