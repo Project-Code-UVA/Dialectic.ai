@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -115,6 +116,7 @@ case "$name" in claude-code) name=claude ;; cursor-cli) name=cursor-agent ;; esa
 mkdir -p "$HOME/.local/bin" && cp "$HOME/shelf/$name" "$HOME/.local/bin/$name"
 """,
     "open": 'echo "$*" >>"$S/opened"\n',
+    "xdg-open": 'echo "$*" >>"$S/opened"\n',
 }
 
 
@@ -143,13 +145,14 @@ class DevShTest(unittest.TestCase):
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
-        if not WINDOWS:
-            (self.repo / ".claude/skills").symlink_to("../.agents/skills")
+        # On Windows this needs Developer Mode, as the repo itself does.
+        (self.repo / ".claude/skills").symlink_to(
+            os.path.join("..", ".agents", "skills"), target_is_directory=True)
 
         for name, body in FAKES.items():
             self.write_fake(self.home / "shelf" / name, body)
         node = shutil.which("node")
-        self.write_fake(self.bin / "node", f'exec "{Path(node).as_posix()}" "$@"\n')
+        self.write_fake(self.bin / "node", f'[ "$1" = -v ] && echo v24.99.0 && exit\nexec "{Path(node).as_posix()}" "$@"\n')
 
         system = os.environ["PATH"] if WINDOWS else "/usr/bin:/bin:/usr/sbin:/sbin"
         self.env = {
@@ -456,7 +459,7 @@ class SetupTests(DevShTest):
     def test_new_teammate_with_claude(self):
         """Nothing installed at all, down to Node, and nothing signed in."""
         (self.bin / "node").unlink()
-        self.have("brew", "open")
+        self.have("brew", "open", "xdg-open")
         self.git("remote", "set-url", "origin", str(self.home / "missing.git"))
         node = Path(shutil.which("node")).as_posix()
         nvm = self.home / ".nvm"
@@ -632,11 +635,27 @@ class ShellCommandTests(DevShTest):
             self.assertIn("inside the Dialectic.ai repo", outside.stderr)
 
 
+def run_alone(test):
+    done = subprocess.run([sys.executable, __file__, test], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
+    return test, done.returncode, done.stderr
+
+
 if __name__ == "__main__":
-    # Each class runs in its own process, side by side, unless one is named.
     if len(sys.argv) > 1:
         unittest.main()
-    classes = ["StatusTests", "CommandTests", "SetupTests", "ShellCommandTests"]
-    running = [(name, subprocess.Popen([sys.executable, __file__, name])) for name in classes]
-    failed = [name for name, process in running if process.wait() != 0]
-    sys.exit(f"Failed: {', '.join(failed)}" if failed else 0)
+    # Each test has its own folder and home, so they can all run side by side.
+    names = [test.id().removeprefix("__main__.") for suite in
+             unittest.defaultTestLoader.loadTestsFromModule(sys.modules["__main__"])
+             for test in suite]
+    sys.stdout.reconfigure(encoding="utf-8")
+    failed = 0
+    with ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
+        for name, code, log in pool.map(run_alone, names):
+            result = "FAILED" if code else "skipped" if "skipped=" in log else "ok"
+            print(f"{result:8}{name}", flush=True)
+            if code:
+                failed += 1
+                print(log)
+    print(f"{len(names)} tests, {failed} failed")
+    sys.exit(1 if failed else 0)

@@ -199,7 +199,8 @@ needs a pre-registered public client ID (like Render), set `oauth_client_ids` pe
   `.claude/settings.json` is valid JSON, and `CLAUDE.md` contains only `@AGENTS.md`.
 - `wire-config`: every job in `ci.yml` is listed in `ci-passed.needs`, and no other
   workflow runs on pull requests (`uv run scripts/check-ci-wiring.py`).
-- `dev-script`: tests `dev.sh` on macOS and Windows with fake tools and accounts.
+- `dev-script`, `dev-script-windows`: test `dev.sh` with fake tools and accounts, on the
+  bash version macOS ships and on Windows.
 - `web`, `api`, `db`: lint, typecheck, format, tests and build for each part of the app;
   `db` applies all migrations to a throwaway Supabase.
 - `ci-passed`: succeeds only if every job above succeeded. The "Main PR Ruleset" requires

@@ -47,9 +47,6 @@ jobs:
       - name: Claude settings are valid JSON
         run: python -c "import json; json.load(open('.claude/settings.json', encoding='utf-8'))"
 
-      - name: dev.sh passes ShellCheck
-        run: shellcheck --severity=warning dev.sh
-
       # CLAUDE.md must stay a one-line import. Rules belong in AGENTS.md, otherwise
       # Claude users and Codex/Cursor users end up following different instructions.
       - name: CLAUDE.md only imports AGENTS.md
@@ -60,18 +57,25 @@ jobs:
           fi
 
   # dev.sh has to work on every teammate's machine. The tests use fake tools and
-  # accounts, so nothing is installed and nobody signs in.
+  # accounts, so nothing is installed and nobody signs in. GitHub's macOS runners can
+  # queue for many minutes, so this uses the bash version macOS ships, on Linux.
   dev-script:
-    strategy:
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
+      - run: shellcheck --severity=warning dev.sh
+      - name: Tests on bash 3.2
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo -e DEV_TEST_BASH=/usr/local/bin/bash bash:3.2 bash -c '
+            apk add --quiet --no-progress python3 git nodejs gawk procps zsh &&
+            ln -s /usr/local/bin/bash /bin/bash &&
+            git config --global --add safe.directory /repo &&
+            python3 scripts/test_dev_sh.py'
+
+  dev-script-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
       - run: python scripts/test_dev_sh.py
 
   wire-config:
@@ -141,7 +145,7 @@ jobs:
 
   ci-passed:
     if: always()
-    needs: [ai-config, dev-script, wire-config, web, api, db]
+    needs: [ai-config, dev-script, dev-script-windows, wire-config, web, api, db]
     runs-on: ubuntu-latest
     steps:
       - name: All required jobs succeeded
