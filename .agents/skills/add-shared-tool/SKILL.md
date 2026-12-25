@@ -58,24 +58,23 @@ committing: skills run with full agent permissions.
    they run `claude plugin install <plugin>@<marketplace> --scope project` once. If
    the install says the marketplace has not been added, run
    `CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1 claude -p /usage`, then retry the install.
-3. Codex and Cursor do not pick up Claude plugins (see their sections below). If the plugin ships skills or an MCP
-   server worth sharing, add those via the sections above too.
+3. Codex and Cursor do not pick up Claude plugins (see their sections below). If the plugin
+   ships skills or an MCP server worth sharing, add those via the sections above too.
 
 ## A Codex plugin (Codex only)
 
-1. In `.codex/config.toml`, above the generated block, add
-   `[plugins."plugin-name@marketplace-name"]` with `enabled = true` on the next line. The
-   marketplace must be listed under `extraKnownMarketplaces` in `.claude/settings.json`,
-   which is where `dev.sh` looks up its GitHub repo. Codex can read Claude marketplaces.
-2. Codex plugins can't include subagents. Add each one the plugin needs as
-   `.codex/agents/<name>.toml` with `name`, `description` and `developer_instructions`.
-3. Tell the user: teammates run `./dev.sh setup` after they pull.
+1. Read the plugin's hooks and scripts first: they run on every teammate's computer.
+2. In `.ai/codex-plugins.json`, add `"plugin-name@marketplace-name"` with its GitHub `repo`
+   and `ref`, a release tag such as `v1.2.3` that matches the plugin's version. If the plugin
+   has a hook, add `"hook": true` so `dev.sh` asks each person to approve it.
+3. Tell the user: teammates run `./dev.sh setup` after they pull. Codex installs plugins for
+   all of a person's projects, not just this one.
 
 ## A Cursor plugin (Cursor only)
 
 1. In `.cursor/settings.json`, enable the plugin under `plugins` with the marketplace
    plugin name. Example: `"plugins": {"pstack": {"enabled": true}}`.
-2. Tell the user: teammates reload the Cursor window after they pull. Codex and Claude
+2. Tell the user: teammates run `./dev.sh setup` or reload the Cursor window after they pull. Codex and Claude
    Code do not pick up Cursor plugins. If the plugin ships skills worth sharing, add
    those via the skill section too.
 

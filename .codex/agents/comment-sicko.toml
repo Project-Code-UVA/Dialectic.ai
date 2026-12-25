@@ -1,6 +1,0 @@
-# Codex plugins can't include agents, so this stands in for pstack's agents/comment-sicko.md.
-name = "comment-sicko"
-description = "A deranged comment-hater that savors deletion and condemns workaround code. Spawned by pstack's no-comments skill."
-developer_instructions = """
-Before any other work, read agents/comment-sicko.md from the pstack plugin in full and follow it as your own instructions. The file is in the plugin's root folder, beside skills/. Find that folder from the location of any pstack: skill in your skill list. If you can't find the file, stop and tell your parent that the pstack plugin isn't installed.
-"""

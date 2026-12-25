@@ -387,6 +387,7 @@ claude_missing_plugins() {
 check_codex() {
   local server status
   put codex-plugins wait "after Codex is installed"
+  put codex-plugins-hook wait "after the plugins are installed"
   check_agent_base codex || return
   if limit 30 codex login status >/dev/null 2>&1; then
     put codex-account ok "signed in"
@@ -397,11 +398,18 @@ check_codex() {
     put codex-plugins wait "after Node.js is installed"
     return
   fi
-  codex_missing_plugins >"$TMP/codex-missing-plugins"
-  if [ -s "$TMP/codex-missing-plugins" ]; then
-    put codex-plugins todo "missing: $(tr '\n' ' ' <"$TMP/codex-missing-plugins")"
+  codex_plugins >"$TMP/codex-plugin-findings"
+  if grep -q '^missing ' "$TMP/codex-plugin-findings"; then
+    put codex-plugins todo "missing: $(codex_plugins_that missing | tr '\n' ' ')"
+  elif grep -q '^extra ' "$TMP/codex-plugin-findings"; then
+    put codex-plugins warn "installed, but you also have $(codex_plugins_that extra | tr '\n' ' ')"
   else
     put codex-plugins ok "installed"
+  fi
+  if grep -q '^hook ' "$TMP/codex-plugin-findings"; then
+    put codex-plugins-hook todo "needs your approval"
+  elif ! is codex-plugins todo; then
+    put codex-plugins-hook ok "approved"
   fi
   limit 45 codex mcp list --json >"$TMP/codex.json" 2>/dev/null
   node -e '
@@ -422,18 +430,34 @@ check_codex() {
   done
 }
 
-# Plugins the repo turns on in .codex/config.toml that this machine doesn't have.
-codex_missing_plugins() {
+# Compares this machine with .ai/codex-plugins.json. Prints one line per finding:
+#   missing <plugin>   not installed, or not the version the team uses
+#   extra <plugin>     another edition of a plugin the team uses, so its skills show up twice
+#   hook <plugin>      installed, but Codex hasn't been told whether to run its hook
+codex_plugins() {
+  local kind plugin
   limit 45 codex plugin list --json >"$TMP/codex-plugins.json" 2>/dev/null
   node -e '
     const fs = require("fs");
     let have = [];
     try { have = JSON.parse(fs.readFileSync(0, "utf8")).installed ?? []; } catch {}
-    const config = fs.readFileSync(".codex/config.toml", "utf8");
-    for (const [, id] of config.matchAll(/^\[plugins\."([^"]+)"\]\r?\nenabled = true/gm))
-      if (!have.some((p) => p.pluginId === id && p.enabled)) console.log(id);
-  ' <"$TMP/codex-plugins.json" | tr -d '\r'
+    have = have.filter((p) => p.enabled);
+    const want = JSON.parse(fs.readFileSync(".ai/codex-plugins.json", "utf8"));
+    for (const [id, { ref, hook }] of Object.entries(want)) {
+      const found = have.some((p) => p.pluginId === id && "v" + p.version === ref);
+      if (!found) console.log("missing " + id);
+      else if (hook) console.log("hook " + id);
+      const name = id.split("@")[0];
+      for (const p of have) if (p.pluginId !== id && p.pluginId.startsWith(name)) console.log("extra " + p.pluginId);
+    }
+  ' <"$TMP/codex-plugins.json" | tr -d '\r' | while read -r kind plugin; do
+    # Codex saves the approval in its own settings.
+    [ "$kind" = hook ] && grep -qF "[hooks.state.\"$plugin:" "${CODEX_HOME:-$HOME/.codex}/config.toml" 2>/dev/null && continue
+    echo "$kind $plugin"
+  done
 }
+
+codex_plugins_that() { sed -n "s/^$1 //p" "$TMP/codex-plugin-findings"; }
 
 cursor_app_installed() {
   case "$OS" in
@@ -458,6 +482,21 @@ cursor_editor_dir() {
 
 check_cursor() {
   local server line editor dir plugin missing=""
+  # The app and the terminal version share one plugin folder.
+  has node && for plugin in $(node -e '
+    const { plugins = {} } = JSON.parse(require("fs").readFileSync(".cursor/settings.json", "utf8"));
+    for (const [name, p] of Object.entries(plugins)) if (p.enabled) console.log(name);
+  ' | tr -d '\r'); do
+    ls -d "$HOME/.cursor/plugins/cache"/*/"$plugin"/*/ >/dev/null 2>&1 || missing="$missing $plugin"
+  done
+  if ! has node; then
+    put cursor-plugins wait "after Node.js is installed"
+  elif [ -n "$missing" ]; then
+    put cursor-plugins todo "not downloaded yet:$missing"
+  else
+    put cursor-plugins ok "installed"
+  fi
+  missing=""
   if check_agent_base cursor; then
     case "$(limit 30 "$(agent_bin cursor)" status 2>&1)" in
       *"Not logged in"*) put cursor-account todo "not signed in" ;;
@@ -480,7 +519,6 @@ check_cursor() {
   fi
   if ! cursor_app_installed; then
     put cursor-editor ok "app not installed, nothing to do"
-    put cursor-plugins ok "app not installed, nothing to do"
     return
   fi
   editor=$(cursor_editor_dir)
@@ -492,18 +530,6 @@ check_cursor() {
     put cursor-editor todo "not connected in the app:$missing"
   else
     put cursor-editor ok "servers connected in the app"
-  fi
-  missing=""
-  has node && for plugin in $(node -e '
-    const { plugins = {} } = JSON.parse(require("fs").readFileSync(".cursor/settings.json", "utf8"));
-    for (const [name, p] of Object.entries(plugins)) if (p.enabled) console.log(name);
-  ' | tr -d '\r'); do
-    ls -d "$HOME/.cursor/plugins/cache"/*/"$plugin" >/dev/null 2>&1 || missing="$missing $plugin"
-  done
-  if [ -n "$missing" ]; then
-    put cursor-plugins warn "not downloaded yet:$missing (reload the Cursor window)"
-  else
-    put cursor-plugins ok "installed"
   fi
 }
 
@@ -591,8 +617,9 @@ rows() {
     echo "$agent-cli|Terminal version"
     echo "$agent-account|Account"
     for server in $(servers_for "$agent"); do echo "$agent-mcp-$server|$(service_name "$server") server"; done
-    case "$agent" in claude | codex) echo "$agent-plugins|Plugins" ;; esac
-    [ "$agent" = cursor ] && echo "cursor-editor|Cursor app" && echo "cursor-plugins|Cursor app plugins"
+    echo "$agent-plugins|Plugins"
+    [ "$agent" = codex ] && echo "codex-plugins-hook|Plugin hook"
+    [ "$agent" = cursor ] && echo "cursor-editor|Cursor app"
   done
   return 0
 }
@@ -804,29 +831,46 @@ fix_skills() {
   fi
 }
 
-# marketplace_repo <plugin@marketplace>: the GitHub repo that marketplace comes from.
-marketplace_repo() {
-  node -e '
-    const s = JSON.parse(require("fs").readFileSync(".claude/settings.json", "utf8"));
-    console.log(s.extraKnownMarketplaces?.[process.argv[1]]?.source?.repo ?? "");
-  ' "${1#*@}" | tr -d '\r'
+fix_codex_plugins() {
+  local plugin source
+  codex_plugins >"$TMP/codex-plugin-findings"
+  for plugin in $(codex_plugins_that missing); do
+    source=$(node -e '
+      const { repo, ref } = require("./.ai/codex-plugins.json")[process.argv[1]];
+      console.log(repo + " " + ref);
+    ' "$plugin" | tr -d '\r')
+    # Codex refuses to add a marketplace it already has at another version.
+    if ! codex plugin marketplace add "${source% *}" --ref "${source#* }" </dev/null >/dev/null 2>&1; then
+      codex plugin marketplace remove "${plugin#*@}" </dev/null >/dev/null 2>&1
+      run codex plugin marketplace add "${source% *}" --ref "${source#* }" </dev/null
+    fi
+    if run codex plugin add "$plugin" </dev/null; then good "$plugin installed"; else bad "$plugin didn't install"; fi
+  done
 }
 
-fix_codex_plugins() {
-  local plugin repo
-  codex_missing_plugins >"$TMP/codex-missing-plugins"
-  while read -r plugin; do
-    repo=$(marketplace_repo "$plugin")
-    [ -n "$repo" ] && run codex plugin marketplace add "$repo" </dev/null
-    if run codex plugin add "$plugin" </dev/null; then good "$plugin installed"; else bad "$plugin didn't install"; fi
-  done <"$TMP/codex-missing-plugins"
+# Removing something is never covered by --yes, so this always asks.
+offer_to_remove_extra_plugins() {
+  local plugin
+  codex_plugins >"$TMP/codex-plugin-findings"
+  grep -q '^missing ' "$TMP/codex-plugin-findings" && return
+  for plugin in $(codex_plugins_that extra); do
+    title "Another edition of a plugin the team uses"
+    say "  Codex also has $plugin, so its skills show up twice."
+    say "  Removing it affects all your Codex projects. The team's edition stays."
+    if ASSUME_YES=0 ask "Remove $plugin?"; then
+      if run codex plugin remove "$plugin" </dev/null; then good "$plugin removed"; else bad "$plugin wasn't removed"; fi
+    fi
+  done
 }
 
 fix_claude_plugins() {
   local plugin repo
   claude_missing_plugins >"$TMP/claude-missing-plugins"
   while read -r plugin; do
-    repo=$(marketplace_repo "$plugin")
+    repo=$(node -e '
+      const s = JSON.parse(require("fs").readFileSync(".claude/settings.json", "utf8"));
+      console.log(s.extraKnownMarketplaces?.[process.argv[1]]?.source?.repo ?? "");
+    ' "${plugin#*@}" | tr -d '\r')
     [ -n "$repo" ] && run claude plugin marketplace add "$repo" </dev/null
     # Local scope keeps the change out of the committed .claude/settings.json.
     if run claude plugin install "$plugin" --scope local </dev/null; then good "$plugin installed"; else bad "$plugin didn't install"; fi
@@ -1031,11 +1075,14 @@ approve_servers() {
       ;;
     codex)
       servers=$(servers_where codex '*trust*')
-      [ -n "$servers" ] || return
-      say "  Codex has to trust this folder before it can use the project's MCP servers."
-      say "  When it opens:"
-      say "    1. Choose \"Trust and continue\"."
-      say "    2. Type /quit to come back here."
+      [ -n "$servers" ] || is codex-plugins-hook todo || return
+      say "  Codex needs your approval for the project's MCP servers and plugins."
+      say "  When it opens, it asks about whichever of these you haven't answered:"
+      say "    1. This folder: choose \"Trust and continue\"."
+      say "    2. Hooks, which are scripts a plugin runs when a session starts. The team uses"
+      say "       pstack's, which reminds Codex to use pstack for bigger tasks. Choose \"Trust all"
+      say "       and continue\" if pstack's is the only new one, or \"Review hooks\" to read it."
+      say "    3. Type /quit to come back here."
       press_enter "to open Codex" && codex
       ;;
     cursor)
@@ -1063,6 +1110,23 @@ sign_in_server() {
   fi
 }
 
+# Cursor has no install command: it downloads the repo's plugins when it opens the repo.
+download_cursor_plugins() {
+  while is cursor-plugins todo; do
+    title "Cursor plugins"
+    say "  Cursor downloads the project's plugins when it opens this folder."
+    say "  When it opens:"
+    say "    1. If it asks whether you trust this folder, press a."
+    say "    2. Wait about 10 seconds, then press Ctrl+C twice to come back here."
+    press_enter "to open Cursor's terminal version" || return
+    # Ctrl+C is how you leave Cursor, so it mustn't stop this script too.
+    trap : INT
+    "$(agent_bin cursor)"
+    trap - INT
+    run_checks cursor
+  done
+}
+
 connect_cursor_app() {
   local mod="Ctrl"
   [ "$OS" = mac ] && mod="Cmd"
@@ -1083,7 +1147,7 @@ connect_cursor_app() {
 sign_in_agent() {
   local agent=$1 server
   has "$(agent_bin "$agent")" || return
-  if [ -z "$(blockers | grep "^$agent-" | grep -v "^$agent-plugins")" ]; then return; fi
+  if [ -z "$(blockers | grep "^$agent-" | grep -vE '^(claude|codex)-plugins\|')" ]; then return; fi
   title "Connecting $(agent_name "$agent")"
   is "$agent-account" todo && sign_in_account "$agent"
   approve_servers "$agent"
@@ -1096,7 +1160,9 @@ sign_in_agent() {
   for server in $(servers_where "$agent" '*not connecting*'); do
     warn "$(service_name "$server") isn't connecting. Check your internet, then run dev status."
   done
-  if [ "$agent" = cursor ] && is cursor-editor todo; then connect_cursor_app; fi
+  [ "$agent" = cursor ] || return 0
+  is cursor-account ok && download_cursor_plugins
+  if is cursor-editor todo; then connect_cursor_app; fi
 }
 
 fill_env_files() {
@@ -1270,6 +1336,7 @@ cmd_setup() {
     is git todo && set_git_identity
     if is env-web todo || is env-api todo; then fill_env_files; fi
     is github todo && sign_in_github
+    if has_agent codex && has codex && has node; then offer_to_remove_extra_plugins; fi
     for agent in $AGENTS; do sign_in_agent "$agent"; done
   fi
 

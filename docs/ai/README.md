@@ -34,8 +34,8 @@ Plugins are different per tool:
   `claude plugin install <plugin>@<marketplace> --scope project` once. If that says
   the marketplace has not been added, run
   `CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1 claude -p /usage`, then retry the install.
-- **Codex** plugins are installed per person in the Codex/ChatGPT app. (A repo-level
-  Codex plugin catalog exists but isn't set up here; ask if you want it.)
+- **Codex** installs plugins per person, for all of their projects. The ones the team uses
+  are listed in `.ai/codex-plugins.json`, and `./dev.sh setup` installs them.
 - **Cursor** project plugins are listed in `.cursor/settings.json`. After a pull,
   reload the Cursor window. A team marketplace in the Cursor dashboard is still
   available on Teams and Enterprise plans.
@@ -67,9 +67,8 @@ skills-lock.json               Source and commit of skills installed with `npx s
 
 .mcp.json                      GENERATED: Claude Code MCP servers
 .cursor/mcp.json               GENERATED: Cursor MCP servers
-.codex/config.toml             Codex settings and plugins; MCP block at the bottom is GENERATED
-.codex/agents/*.toml           Codex subagents (pstack's two; Codex plugins can't include them)
-docs/ai/pstack-in-codex.md     What pstack's Cursor tool names mean in Codex
+.codex/config.toml             Codex settings; MCP block at the bottom is GENERATED
+.ai/codex-plugins.json         Codex plugins the team uses, and their versions
 ```
 
 ## Where to edit what
@@ -81,7 +80,8 @@ docs/ai/pstack-in-codex.md     What pstack's Cursor tool names mean in Codex
 | An MCP server               | `.ai/mcp.servers.json`, then `python3 scripts/sync-mcp.py` | `.mcp.json`, `.cursor/mcp.json`, the generated block in `.codex/config.toml`  |
 | Claude permissions / plugins| `.claude/settings.json`                                    |                                                                               |
 | Cursor project plugins      | `.cursor/settings.json`                                    |                                                                               |
-| Codex settings / plugins    | `.codex/config.toml` (above the generated block)           |                                                                               |
+| Codex-only settings         | `.codex/config.toml` (above the generated block)           |                                                                               |
+| Codex plugins               | `.ai/codex-plugins.json`                                   |                                                                               |
 | Your personal preferences   | `CLAUDE.local.md`, or each tool's user-level config        |                                                                               |
 
 Keep shared skills portable: the `SKILL.md` frontmatter should have only `name` and
@@ -91,8 +91,9 @@ Keep shared skills portable: the `SKILL.md` frontmatter should have only `name` 
 
 Run `./dev.sh setup` from the repo root (see the root `README.md`). It does everything in
 this section and the "First-use steps" below. It reads the server list from
-`.ai/mcp.servers.json` and the plugin lists from `.claude/settings.json` and
-`.codex/config.toml`, so new ones are picked up without changing the script. The manual steps are here in case it can't.
+`.ai/mcp.servers.json` and the plugin lists from `.claude/settings.json`,
+`.cursor/settings.json` and `.ai/codex-plugins.json`, so new ones are picked up without
+changing the script. The manual steps are here in case it can't.
 
 Everyone needs Node.js 24, Python 3 and [uv](https://docs.astral.sh/uv/). On Mac/Linux
 the Python command is `python3`; on Windows it is `python` (or `py`).
@@ -189,19 +190,28 @@ needs a pre-registered public client ID (like Render), set `oauth_client_ids` pe
 
 ## pstack
 
-All three tools use Cursor's official pstack, and none of its skills are copied into this
-repo. Cursor enables it in `.cursor/settings.json`. Claude Code and Codex both install
-`pstack@cursor-plugins` from `cursor/plugins`, which `./dev.sh setup` does for you. By hand:
+None of pstack's skills are copied into this repo. Each tool installs it as a plugin, and
+`./dev.sh setup` does that for you:
 
-- Claude Code: `claude plugin marketplace add cursor/plugins`, then
-  `claude plugin install pstack@cursor-plugins --scope local`.
-- Codex: `codex plugin marketplace add cursor/plugins`, then
-  `codex plugin add pstack@cursor-plugins`. Codex turns it on for all your projects.
-  To update it: `codex plugin marketplace upgrade cursor-plugins`.
+| Tool        | Edition                                                | By hand                                                                                                                      |
+| ----------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| Cursor      | Official, `pstack` from Cursor's marketplace           | Open this repo in Cursor. It downloads the plugins in `.cursor/settings.json`.                                               |
+| Claude Code | Official, `pstack@cursor-plugins` from `cursor/plugins` | `claude plugin marketplace add cursor/plugins`, then `claude plugin install pstack@cursor-plugins --scope local`             |
+| Codex       | Community port, `pstack@pstack-claude` from `michael-denyer/pstack-claude` | `codex plugin marketplace add michael-denyer/pstack-claude --ref v1.0.2`, then `codex plugin add pstack@pstack-claude` |
 
-Cursor builds that package for Claude Code, not Codex. `docs/ai/pstack-in-codex.md` and
-`.codex/agents/` fill the gap. We don't use the community Codex ports: they change the skills
-or leave some out, and the most popular one also runs a script at the start of every session.
+Cursor doesn't make a Codex edition. We chose this port over `Aqua-123/pstack-for-codex`
+because it follows the current pstack release, is maintained daily and is tested on Windows.
+Its instructions are rewritten for Codex's own tools and models.
+
+- **Hook.** The port runs one script when a Codex session starts. It adds a reminder to use
+  pstack for bigger tasks. Codex asks you to approve it first. To turn it off later, use
+  `/hooks` in Codex.
+- **Subagents.** Codex plugins can't register subagent types, so the port's skills start an
+  ordinary Codex subagent and give it pstack's instructions.
+- **Updating.** Codex stays on the version in `.ai/codex-plugins.json`. To move the team to a
+  new release, read its changes, edit `ref`, and have everyone run `./dev.sh setup`.
+- **Two copies.** If you already had another pstack in Codex, its skills show up twice.
+  Setup offers to remove it.
 
 ## Known quirks
 

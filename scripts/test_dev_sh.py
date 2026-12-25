@@ -8,6 +8,7 @@ The fakes remember what was "installed", "approved" and "signed in" as files und
 
 Windows has no pseudo-terminal in Python, so the interactive tests are skipped there.
 """
+import json
 import os
 import re
 import select
@@ -64,10 +65,20 @@ case "$*" in
     echo "[$out]" ;;
   "mcp login "*) touch "$S/codex-$3" ;;
   "plugin list --json")
-    if [ -f "$S/codex-plugin" ]; then echo '{"installed":[{"pluginId":"pstack@cursor-plugins","enabled":true}]}'; else echo '{"installed":[]}'; fi ;;
-  "plugin marketplace add cursor/plugins") touch "$S/codex-market" ;;
-  "plugin add pstack@cursor-plugins") [ -f "$S/codex-market" ] && touch "$S/codex-plugin" ;;
-  "") touch "$S/codex-trust"; echo "fake codex opened" ;;
+    out='{"pluginId":"pdf@openai","version":"1","enabled":true}'
+    [ -f "$S/codex-plugin" ] && out="$out,{\"pluginId\":\"pstack@pstack-claude\",\"version\":\"$(cat "$S/codex-plugin")\",\"enabled\":true}"
+    [ -f "$S/codex-extra" ] && out="$out,{\"pluginId\":\"pstack-for-codex@other\",\"version\":\"0.5.0\",\"enabled\":true}"
+    echo "{\"installed\":[$out]}" ;;
+  "plugin marketplace add michael-denyer/pstack-claude --ref v"*)
+    # Like the real one: refuses a marketplace it already has at another version.
+    [ ! -f "$S/codex-market" ] || [ "$(cat "$S/codex-market")" = "${6#v}" ] || exit 1
+    echo "${6#v}" >"$S/codex-market" ;;
+  "plugin marketplace remove pstack-claude") rm "$S/codex-market" ;;
+  "plugin add pstack@pstack-claude") cp "$S/codex-market" "$S/codex-plugin" ;;
+  "plugin remove pstack-for-codex@other") rm "$S/codex-extra" ;;
+  "") touch "$S/codex-trust"; echo "fake codex opened"
+    mkdir -p "$HOME/.codex"
+    echo '[hooks.state."pstack@pstack-claude:hooks/codex-hooks.json:session_start:0:0"]' >>"$HOME/.codex/config.toml" ;;
   *) echo "unexpected: codex $*" >&2; exit 64 ;;
 esac
 """,
@@ -84,6 +95,7 @@ case "$*" in
     done ;;
   "mcp enable "*) touch "$S/cursor-ok-$3" ;;
   "mcp login "*) touch "$S/cursor-$3" ;;
+  "") echo "fake cursor opened"; mkdir -p "$HOME/.cursor/plugins/cache/cursor-public/"{pstack,cursor-team-kit}/abc ;;
   *) echo "unexpected: cursor-agent $*" >&2; exit 64 ;;
 esac
 """,
@@ -123,6 +135,9 @@ mkdir -p "$HOME/.local/bin" && cp "$HOME/shelf/$name" "$HOME/.local/bin/$name"
     "xdg-open": 'echo "$*" >>"$S/opened"\n',
 }
 
+
+CODEX_PLUGINS = json.loads((ROOT / ".ai/codex-plugins.json").read_text())
+CODEX_PSTACK = CODEX_PLUGINS["pstack@pstack-claude"]["ref"].removeprefix("v")
 
 # The rest doesn't depend on the system, and Windows is slow at starting processes.
 WINDOWS_TESTS = {
@@ -226,7 +241,9 @@ class DevShTest(unittest.TestCase):
     def ready_machine(self, *agents):
         """Everything installed, signed in and filled in."""
         self.have("npm", "uv", "gh", "brew", "open", *["cursor-agent" if a == "cursor" else a for a in agents])
-        self.mark("gh", "claude-plugin", "claude-market", "codex-plugin", "codex-market")
+        self.mark("gh", "claude-plugin", "claude-market")
+        if "codex" in agents:
+            self.codex_plugin(CODEX_PSTACK)
         for agent in agents:
             self.mark(f"{agent}-account", f"{agent}-trust", *[f"{agent}-{s}" for s in LOGINS],
                       *[f"{agent}-ok-{s}" for s in SERVERS])
@@ -237,6 +254,18 @@ class DevShTest(unittest.TestCase):
         self.fill_env()
         if "cursor" in agents:
             self.cursor_app()
+            self.cursor_plugins()
+
+    def codex_plugin(self, version, hook=True):
+        for name in ("codex-plugin", "codex-market"):
+            (self.state / name).write_text(version + "\n")
+        config = self.home / ".codex/config.toml"
+        config.parent.mkdir(exist_ok=True)
+        config.write_text('[hooks.state."pstack@pstack-claude:hooks/x:0:0"]\n' if hook else "")
+
+    def cursor_plugins(self):
+        for name in ("pstack", "cursor-team-kit"):
+            (self.home / ".cursor/plugins/cache/cursor-public" / name / "abc").mkdir(parents=True)
 
     def cursor_app(self, needs_login=()):
         mcps = self.home / ".cursor/projects" / slug(self.repo.as_posix()) / "mcps"
@@ -398,7 +427,30 @@ class StatusTests(DevShTest):
         (self.state / "codex-plugin").unlink()
         code, out = self.dev("status", "--agent", "codex")
         self.assertEqual(code, 1)
-        self.assertRegex(out, r"✘ Plugins +missing: pstack@cursor-plugins")
+        self.assertRegex(out, r"✘ Plugins +missing: pstack@pstack-claude")
+
+    def test_codex_plugin_details(self):
+        self.ready_machine("codex")
+        self.codex_plugin(CODEX_PSTACK, hook=False)
+        code, out = self.dev("status", "--agent", "codex")
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"✘ Plugin hook +needs your approval")
+        self.codex_plugin("0.0.1")
+        code, out = self.dev("status", "--agent", "codex")
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"✘ Plugins +missing: pstack@pstack-claude")
+        self.codex_plugin(CODEX_PSTACK)
+        self.mark("codex-extra")
+        code, out = self.dev("status", "--agent", "codex")
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"! Plugins +installed, but you also have pstack-for-codex@other")
+
+    def test_missing_cursor_plugin(self):
+        self.ready_machine("cursor")
+        shutil.rmtree(self.home / ".cursor/plugins/cache/cursor-public/pstack")
+        code, out = self.dev("status", "--agent", "cursor")
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"✘ Plugins +not downloaded yet: pstack\n")
 
     def test_broken_skills_link(self):
         self.ready_machine("claude")
@@ -532,17 +584,20 @@ class SetupTests(DevShTest):
         for path in self.state.iterdir():
             if path.name.startswith(("codex-", "cursor-")):
                 path.unlink()
+        shutil.rmtree(self.home / ".codex")
+        shutil.rmtree(self.home / ".cursor/plugins")
         down, enter = "\x1b[B", self.ENTER
         code, out = self.talk(["setup"], [
             (r"Which coding agents", down + " " + down + " " + enter),
             (r"Add a dev command", "n" + enter),
             (r"Codex plugins this repo uses[\s\S]*Go ahead\?", enter),
-            (r"pstack@cursor-plugins installed[\s\S]*sign in to your Codex account", enter),
+            (r"pstack@pstack-claude installed[\s\S]*sign in to your Codex account", enter),
             (r"Press Enter to open Codex", enter),
             *[(rf"open the {s.title()} sign-in for Codex", enter) for s in LOGINS],
             (r"sign in to your Cursor account", enter),
             (r"Approve them\?", enter),
             *[(rf"open the {s.title()} sign-in for Cursor", enter) for s in LOGINS],
+            (r"open Cursor's terminal version", enter),
             (r"You're ready to build", ""),
         ])
         self.assertReady(code, out)
@@ -628,6 +683,28 @@ class SetupTests(DevShTest):
         self.assertEqual(code, 0, out)
         left = subprocess.run(["pgrep", "-f", str(self.bin)], capture_output=True, text=True).stdout
         self.assertEqual(left, "", "servers were left running")
+
+    def test_replaces_other_codex_pstacks(self):
+        self.ready_machine("codex")
+        self.codex_plugin("0.0.1", hook=False)
+        self.mark("codex-extra")
+        code, out = self.talk(["setup", "--agent", "codex"], [
+            (r"Add a dev command", "n" + self.ENTER),
+            (r"Codex plugins this repo uses[\s\S]*Go ahead\?", self.ENTER),
+            (r"Remove pstack-for-codex@other\?", self.ENTER),
+            (r"removed[\s\S]*Press Enter to open Codex", self.ENTER),
+            (r"You're ready to build", ""),
+        ])
+        self.assertReady(code, out)
+        self.assertEqual((self.state / "codex-plugin").read_text().strip(), CODEX_PSTACK)
+        self.assertFalse((self.state / "codex-extra").exists())
+
+    def test_yes_never_removes_a_plugin(self):
+        self.ready_machine("codex")
+        self.mark("codex-extra")
+        code, out = self.dev("setup", "--agent", "codex", "--yes")
+        self.assertEqual(code, 0, out)
+        self.assertTrue((self.state / "codex-extra").exists())
 
     def test_cursor_app_sign_in(self):
         self.ready_machine("cursor")
