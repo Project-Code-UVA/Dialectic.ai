@@ -59,7 +59,7 @@ it will change and asks first. It only changes your computer, never a file the t
 | The code itself                                                     | The newest `main`, if you're on `main`. Other branches are left alone |
 
 Shared versions change through two weekly PRs: Dependabot's for packages and GitHub Actions,
-and "Weekly tool updates" for skills, the Playwright MCP server, Codex plugins and the
+and "Weekly tool updates" for skills, pinned MCP servers, Codex plugins and the
 Supabase CLI. Details: `docs/ai/README.md`.
 
 Setup never asks for keys or prints them. It creates `web/.env.local` and `api/.env`, tells

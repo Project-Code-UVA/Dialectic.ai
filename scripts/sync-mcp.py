@@ -18,7 +18,7 @@ Server fields in the source file:
     oauth_client_ids
                http only, optional; {target: client_id} for servers whose OAuth needs a
                pre-registered public client ID per tool instead of dynamic registration
-    env_vars   optional list of env var NAMES to pass through (never put values here)
+    env_vars   stdio only, optional; env var NAMES to pass through (never put values here)
     wrap       optional; true = run the command through a tiny Node launcher so the same
                committed config works on native Windows (where `npx` needs a shell) and Mac
     targets    optional subset of ["claude", "cursor", "codex"]; default is all three
@@ -61,6 +61,8 @@ def load_servers():
             sys.exit(f"{name}: stdio server needs 'command'")
         if s["type"] == "http" and "url" not in s:
             sys.exit(f"{name}: http server needs 'url'")
+        if s["type"] == "http" and "env_vars" in s:
+            sys.exit(f"{name}: env_vars is only for stdio servers")
         for t in s.get("targets", ALL_TARGETS):
             if t not in ALL_TARGETS:
                 sys.exit(f"{name}: unknown target '{t}'")

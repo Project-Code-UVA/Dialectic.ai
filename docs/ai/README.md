@@ -11,12 +11,14 @@ PR) reaches the whole team on their next pull.
 | An MCP server                 | `.ai/mcp.servers.json`, then `python3 scripts/sync-mcp.py`           | Claude Code, Codex, Cursor    |
 | A skill                       | `.agents/skills/<name>/SKILL.md`                                     | Claude Code, Codex, Cursor    |
 | A Claude Code plugin          | `.claude/settings.json` (`extraKnownMarketplaces` + `enabledPlugins`) | Claude Code only              |
+| A Codex plugin                | `.ai/codex-plugins.json`                                             | Codex only                    |
 | A Cursor plugin               | `.cursor/settings.json` (`plugins`)                                  | Cursor only                   |
 | Project rules                 | `AGENTS.md`                                                          | Claude Code, Codex, Cursor    |
 
 The easiest way: ask your AI to "use the add-shared-tool skill to add <thing>". It
 follows the steps in `.agents/skills/add-shared-tool/SKILL.md`. Then review the diff,
 commit the source change plus every generated file together on a branch, and open a PR.
+After it merges, everyone pulls and runs `dev setup`, which finds the new tool by itself.
 
 Third-party skills are always installed with `npx skills add <owner/repo>`, which
 records their source, commit and hash in `skills-lock.json`. Never edit that file or
@@ -29,11 +31,7 @@ never overwrite them.
 Plugins are different per tool:
 
 - **Claude Code** can load plugins straight from the committed `.claude/settings.json`.
-  Teammates see a trust prompt the first time they open the repo. If a plugin shows
-  "enabled in project settings but isn't installed", run
-  `claude plugin install <plugin>@<marketplace> --scope project` once. If that says
-  the marketplace has not been added, run
-  `CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1 claude -p /usage`, then retry the install.
+  `dev setup` installs them.
 - **Codex** installs plugins per person, for all of their projects. The ones the team uses
   are listed in `.ai/codex-plugins.json`, and `./dev.sh setup` installs them.
 - **Cursor** project plugins are listed in `.cursor/settings.json`. After a pull,
@@ -185,7 +183,8 @@ settings), remove your copy so the tool doesn't list the server twice. Render's 
 plugins also bring their own copies of the Render skills.
 
 Never put secret values in `.ai/mcp.servers.json`. List the variable NAME in `env_vars`
-and have each person set it in their own environment. For a remote server whose OAuth
+and have each person set it on their own computer; `dev status` names any that are missing.
+Say where to get the key under "First-use steps" above. For a remote server whose OAuth
 needs a pre-registered public client ID (like Render), set `oauth_client_ids` per tool.
 
 ## pstack
@@ -219,8 +218,8 @@ Its instructions are rewritten for Codex's own tools and models.
 whole team to a newer version is a PR, and two of them open by themselves every week:
 
 - **Dependabot:** web and API packages, and GitHub Actions.
-- **The "Weekly tool updates" workflow:** skills (`skills-lock.json`), the Playwright MCP
-  server (`.ai/mcp.servers.json`), Codex plugins (`.ai/codex-plugins.json`) and the Supabase
+- **The "Weekly tool updates" workflow:** skills (`skills-lock.json`), MCP servers pinned to
+  an `npx` or `uvx` package version (`.ai/mcp.servers.json`), Codex plugins (`.ai/codex-plugins.json`) and the Supabase
   CLI (`supabase/.cli-version`). Run it any time from the Actions tab, or run
   `python3 scripts/bump-shared-tools.py` to make the same changes in your branch.
 
@@ -252,9 +251,8 @@ permissions.
 Dependency updates come from Dependabot (`.github/dependabot.yml`): one weekly PR each
 for `web/`, `api/` and GitHub Actions with the minor and patch updates, a separate PR per
 major version, and security fixes as soon as they are published. They go through the same
-`ci-passed` gate and approval as any PR. Dependabot can't see the Supabase CLI version in
-the workflows or `@playwright/mcp` in `.ai/mcp.servers.json`; check those by hand every
-month or two (`npm view supabase version`, `npm view @playwright/mcp version`).
+`ci-passed` gate and approval as any PR. The "Weekly tool updates" workflow covers what
+Dependabot can't see.
 
 Before pushing, the quick local checks are `python3 scripts/sync-mcp.py --check` and
 `uv run scripts/check-ci-wiring.py`.
