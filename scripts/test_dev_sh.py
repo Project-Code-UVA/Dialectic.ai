@@ -215,7 +215,7 @@ class DevShTest(unittest.TestCase):
         (market / "marketplace.json").write_text(
             json.dumps({"plugins": [{"name": "pstack", "source": "./harness/claude"}]}))
         node = shutil.which("node")
-        self.write_fake(self.bin / "node", f'[ "$1" = -v ] && echo v24.99.0 && exit\nexec "{Path(node).as_posix()}" "$@"\n')
+        self.write_fake(self.bin / "node", f'case "$1" in -v | --version) echo v24.99.0; exit ;; esac\nexec "{Path(node).as_posix()}" "$@"\n')
 
         system = os.environ["PATH"] if WINDOWS else "/usr/bin:/bin:/usr/sbin:/sbin"
         self.env = {
@@ -573,6 +573,7 @@ class UpdateTests(DevShTest):
         self.assertEqual(code, 0, out)
         self.assertIn("$ brew upgrade --cask claude-code", out)
         self.assertNotIn("$ claude update", out)
+        self.assertNotIn("Codex", out)
 
     def test_gets_main_and_its_packages(self):
         self.ready_machine("codex")
@@ -603,6 +604,20 @@ class UpdateTests(DevShTest):
         self.assertEqual(code, 1, out)
         self.assertIn("Your main couldn't be updated", out)
         self.assertEqual(readme.read_text(), "mine")
+
+    def test_new_node_waits_for_a_new_terminal(self):
+        self.ready_machine("codex")
+        self.git("push", "-q", "origin", "main")
+        versions = self.home / ".nvm/versions/node"
+        for version in ("v24.99.0", "v24.100.0"):
+            (versions / version / "bin").mkdir(parents=True)
+            shutil.copy2(self.bin / "node", versions / version / "bin/node")
+        (self.bin / "node").unlink()
+        self.env["PATH"] = str(versions / "v24.99.0/bin") + os.pathsep + self.env["PATH"]
+        self.latest(node="24.100.0")
+        code, out = self.dev("update", "--agent", "codex")
+        self.assertEqual(code, 0, out)
+        self.assertIn("24.100.0 is installed. Open a new terminal", out)
 
     def test_offline_is_not_the_latest(self):
         self.ready_machine("codex")

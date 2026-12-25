@@ -368,8 +368,8 @@ check_claude() {
 
 # Plugins the repo turns on in .claude/settings.json that this machine doesn't have.
 claude_missing_plugins() {
-  limit 30 claude plugin list --json >"$TMP/claude-plugins.json" 2>/dev/null
-  node -e '
+  # No temporary file: dev status runs this twice at the same time.
+  limit 30 claude plugin list --json 2>/dev/null | node -e '
     const fs = require("fs");
     const path = require("path");
     const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
@@ -381,7 +381,7 @@ claude_missing_plugins() {
         p.id === id && p.enabled && (!p.projectPath || same(p.projectPath, process.cwd())));
       if (!found) console.log(id);
     }
-  ' <"$TMP/claude-plugins.json" | tr -d '\r'
+  ' | tr -d '\r'
 }
 
 check_codex() {
@@ -1297,6 +1297,8 @@ check_tool_update() {
     put "update-$tool" warn "${have:-installed}; couldn't check for a newer version"
   elif ! newer "$latest" "$have"; then
     put "update-$tool" ok "$have is the latest"
+  elif [ "$source" = nvm ] && [ -x "$(dirname "$(command -v node)")/../../v$latest/bin/node" ]; then
+    put update-node warn "$latest is installed. Open a new terminal, or run: nvm use $NODE_MAJOR"
   elif [ "$source" = self ] && { [ "$tool" = node ] || [ "$tool" = gh ]; }; then
     put "update-$tool" warn "$latest is out; you have $have. Update it the way you installed it"
   else
@@ -1662,7 +1664,7 @@ cmd_update() {
     say "    $(printf '%-20s' "${label#*: }") $(detail "$id")"
   done
   note "This only changes your computer, not files the team shares."
-  is update-codex todo && note "Updating Codex can stop Codex tasks that are running in the background."
+  has_agent codex && is update-codex todo && note "Updating Codex can stop Codex tasks that are running in the background."
   if ! ask "Go ahead?"; then
     say "  Skipped. Nothing was updated."
     [ "$INTERACTIVE" = 1 ] || say "  To update without being asked: dev update --yes"
