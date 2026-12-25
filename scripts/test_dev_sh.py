@@ -669,6 +669,7 @@ class ShellCommandTests(DevShTest):
     def test_new_terminals_find_homebrew_tools(self):
         """Someone who skipped the PATH step that Homebrew prints when it's installed."""
         self.ready_machine("codex")
+        self.write_fake(self.bin / "uname", "echo Darwin\n")  # CI runs this on Linux.
         brew = self.home / "homebrew"
         for folder in ("bin", "opt/node@24/bin"):
             (brew / folder).mkdir(parents=True)
