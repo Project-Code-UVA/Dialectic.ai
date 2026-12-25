@@ -67,7 +67,9 @@ skills-lock.json               Source and commit of skills installed with `npx s
 
 .mcp.json                      GENERATED: Claude Code MCP servers
 .cursor/mcp.json               GENERATED: Cursor MCP servers
-.codex/config.toml             Codex settings; MCP block at the bottom is GENERATED
+.codex/config.toml             Codex settings and plugins; MCP block at the bottom is GENERATED
+.codex/agents/*.toml           Codex subagents (pstack's two; Codex plugins can't include them)
+docs/ai/pstack-in-codex.md     What pstack's Cursor tool names mean in Codex
 ```
 
 ## Where to edit what
@@ -79,7 +81,7 @@ skills-lock.json               Source and commit of skills installed with `npx s
 | An MCP server               | `.ai/mcp.servers.json`, then `python3 scripts/sync-mcp.py` | `.mcp.json`, `.cursor/mcp.json`, the generated block in `.codex/config.toml`  |
 | Claude permissions / plugins| `.claude/settings.json`                                    |                                                                               |
 | Cursor project plugins      | `.cursor/settings.json`                                    |                                                                               |
-| Codex-only settings         | `.codex/config.toml` (above the generated block)           |                                                                               |
+| Codex settings / plugins    | `.codex/config.toml` (above the generated block)           |                                                                               |
 | Your personal preferences   | `CLAUDE.local.md`, or each tool's user-level config        |                                                                               |
 
 Keep shared skills portable: the `SKILL.md` frontmatter should have only `name` and
@@ -89,8 +91,8 @@ Keep shared skills portable: the `SKILL.md` frontmatter should have only `name` 
 
 Run `./dev.sh setup` from the repo root (see the root `README.md`). It does everything in
 this section and the "First-use steps" below. It reads the server list from
-`.ai/mcp.servers.json` and the plugin list from `.claude/settings.json`, so new ones are
-picked up without changing the script. The manual steps are here in case it can't.
+`.ai/mcp.servers.json` and the plugin lists from `.claude/settings.json` and
+`.codex/config.toml`, so new ones are picked up without changing the script. The manual steps are here in case it can't.
 
 Everyone needs Node.js 24, Python 3 and [uv](https://docs.astral.sh/uv/). On Mac/Linux
 the Python command is `python3`; on Windows it is `python` (or `py`).
@@ -184,6 +186,22 @@ plugins also bring their own copies of the Render skills.
 Never put secret values in `.ai/mcp.servers.json`. List the variable NAME in `env_vars`
 and have each person set it in their own environment. For a remote server whose OAuth
 needs a pre-registered public client ID (like Render), set `oauth_client_ids` per tool.
+
+## pstack
+
+All three tools use Cursor's official pstack, and none of its skills are copied into this
+repo. Cursor enables it in `.cursor/settings.json`. Claude Code and Codex both install
+`pstack@cursor-plugins` from `cursor/plugins`, which `./dev.sh setup` does for you. By hand:
+
+- Claude Code: `claude plugin marketplace add cursor/plugins`, then
+  `claude plugin install pstack@cursor-plugins --scope local`.
+- Codex: `codex plugin marketplace add cursor/plugins`, then
+  `codex plugin add pstack@cursor-plugins`. Codex turns it on for all your projects.
+  To update it: `codex plugin marketplace upgrade cursor-plugins`.
+
+Cursor builds that package for Claude Code, not Codex. `docs/ai/pstack-in-codex.md` and
+`.codex/agents/` fill the gap. We don't use the community Codex ports: they change the skills
+or leave some out, and the most popular one also runs a script at the start of every session.
 
 ## Known quirks
 

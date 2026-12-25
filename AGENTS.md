@@ -60,7 +60,8 @@ side the evidence supports. Web app first, mobile later.
 
 ## AI tooling
 
-- To add a shared MCP server, skill, Claude Code plugin, or Cursor plugin, use the `add-shared-tool` skill.
+- To add a shared MCP server, skill, or plugin for any of the tools, use the `add-shared-tool` skill.
+- Codex: before using a `pstack:` skill, read `docs/ai/pstack-in-codex.md`.
 - Shared skills live in `.agents/skills/`. Add or change them there only.
 - MCP servers are defined once in `.ai/mcp.servers.json`; run `python3 scripts/sync-mcp.py`
   (`python` on Windows) after editing it. `.mcp.json`, `.cursor/mcp.json` and the generated

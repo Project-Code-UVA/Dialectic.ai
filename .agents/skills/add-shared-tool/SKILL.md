@@ -1,6 +1,6 @@
 ---
 name: add-shared-tool
-description: Add a shared MCP server, skill or Claude Code plugin to this repo so every teammate (Claude Code, Codex, Cursor; Mac and Windows) gets it once the PR merges into main. Use when the user wants to add, change or remove one of these shared tools.
+description: Add a shared MCP server, skill or plugin to this repo so every teammate (Claude Code, Codex, Cursor; Mac and Windows) gets it once the PR merges into main. Use when the user wants to add, change or remove one of these shared tools.
 ---
 
 # Add a shared tool to this repo
@@ -58,8 +58,18 @@ committing: skills run with full agent permissions.
    they run `claude plugin install <plugin>@<marketplace> --scope project` once. If
    the install says the marketplace has not been added, run
    `CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1 claude -p /usage`, then retry the install.
-3. Codex and Cursor do not pick up Claude plugins. If the plugin ships skills or an MCP
+3. Codex and Cursor do not pick up Claude plugins (see their sections below). If the plugin ships skills or an MCP
    server worth sharing, add those via the sections above too.
+
+## A Codex plugin (Codex only)
+
+1. In `.codex/config.toml`, above the generated block, add
+   `[plugins."plugin-name@marketplace-name"]` with `enabled = true` on the next line. The
+   marketplace must be listed under `extraKnownMarketplaces` in `.claude/settings.json`,
+   which is where `dev.sh` looks up its GitHub repo. Codex can read Claude marketplaces.
+2. Codex plugins can't include subagents. Add each one the plugin needs as
+   `.codex/agents/<name>.toml` with `name`, `description` and `developer_instructions`.
+3. Tell the user: teammates run `./dev.sh setup` after they pull.
 
 ## A Cursor plugin (Cursor only)
 

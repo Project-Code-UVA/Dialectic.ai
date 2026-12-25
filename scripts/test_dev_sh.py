@@ -63,6 +63,10 @@ case "$*" in
     done
     echo "[$out]" ;;
   "mcp login "*) touch "$S/codex-$3" ;;
+  "plugin list --json")
+    if [ -f "$S/codex-plugin" ]; then echo '{"installed":[{"pluginId":"pstack@cursor-plugins","enabled":true}]}'; else echo '{"installed":[]}'; fi ;;
+  "plugin marketplace add cursor/plugins") touch "$S/codex-market" ;;
+  "plugin add pstack@cursor-plugins") [ -f "$S/codex-market" ] && touch "$S/codex-plugin" ;;
   "") touch "$S/codex-trust"; echo "fake codex opened" ;;
   *) echo "unexpected: codex $*" >&2; exit 64 ;;
 esac
@@ -185,6 +189,8 @@ class DevShTest(unittest.TestCase):
         self.git("init", "-q", "--bare", str(self.home / "origin.git"))
         self.git("init", "-q", "-b", "main")
         self.git("remote", "add", "origin", str(self.home / "origin.git"))
+        # Git's background cleanup would move files while a test compares them.
+        self.git("config", "--global", "maintenance.auto", "false")
         self.git("config", "--global", "user.name", "Test Person")
         self.git("config", "--global", "user.email", "test@example.com")
         self.git("add", "-A")
@@ -220,7 +226,7 @@ class DevShTest(unittest.TestCase):
     def ready_machine(self, *agents):
         """Everything installed, signed in and filled in."""
         self.have("npm", "uv", "gh", "brew", "open", *["cursor-agent" if a == "cursor" else a for a in agents])
-        self.mark("gh", "claude-plugin", "claude-market")
+        self.mark("gh", "claude-plugin", "claude-market", "codex-plugin", "codex-market")
         for agent in agents:
             self.mark(f"{agent}-account", f"{agent}-trust", *[f"{agent}-{s}" for s in LOGINS],
                       *[f"{agent}-ok-{s}" for s in SERVERS])
@@ -387,6 +393,13 @@ class StatusTests(DevShTest):
         _, out = self.dev("status", "--agent", "codex")
         self.assertRegex(out, r"✘ Node\.js +v18\.20\.0 is too old")
 
+    def test_missing_codex_plugin(self):
+        self.ready_machine("codex")
+        (self.state / "codex-plugin").unlink()
+        code, out = self.dev("status", "--agent", "codex")
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"✘ Plugins +missing: pstack@cursor-plugins")
+
     def test_broken_skills_link(self):
         self.ready_machine("claude")
         link = self.repo / ".claude/skills"
@@ -523,7 +536,8 @@ class SetupTests(DevShTest):
         code, out = self.talk(["setup"], [
             (r"Which coding agents", down + " " + down + " " + enter),
             (r"Add a dev command", "n" + enter),
-            (r"sign in to your Codex account", enter),
+            (r"Codex plugins this repo uses[\s\S]*Go ahead\?", enter),
+            (r"pstack@cursor-plugins installed[\s\S]*sign in to your Codex account", enter),
             (r"Press Enter to open Codex", enter),
             *[(rf"open the {s.title()} sign-in for Codex", enter) for s in LOGINS],
             (r"sign in to your Cursor account", enter),

@@ -386,13 +386,23 @@ claude_missing_plugins() {
 
 check_codex() {
   local server status
+  put codex-plugins wait "after Codex is installed"
   check_agent_base codex || return
   if limit 30 codex login status >/dev/null 2>&1; then
     put codex-account ok "signed in"
   else
     put codex-account todo "not signed in"
   fi
-  if ! has node; then return; fi
+  if ! has node; then
+    put codex-plugins wait "after Node.js is installed"
+    return
+  fi
+  codex_missing_plugins >"$TMP/codex-missing-plugins"
+  if [ -s "$TMP/codex-missing-plugins" ]; then
+    put codex-plugins todo "missing: $(tr '\n' ' ' <"$TMP/codex-missing-plugins")"
+  else
+    put codex-plugins ok "installed"
+  fi
   limit 45 codex mcp list --json >"$TMP/codex.json" 2>/dev/null
   node -e '
     let list = [];
@@ -410,6 +420,19 @@ check_codex() {
       *) put "codex-mcp-$server" ok "signed in" ;;
     esac
   done
+}
+
+# Plugins the repo turns on in .codex/config.toml that this machine doesn't have.
+codex_missing_plugins() {
+  limit 45 codex plugin list --json >"$TMP/codex-plugins.json" 2>/dev/null
+  node -e '
+    const fs = require("fs");
+    let have = [];
+    try { have = JSON.parse(fs.readFileSync(0, "utf8")).installed ?? []; } catch {}
+    const config = fs.readFileSync(".codex/config.toml", "utf8");
+    for (const [, id] of config.matchAll(/^\[plugins\."([^"]+)"\]\r?\nenabled = true/gm))
+      if (!have.some((p) => p.pluginId === id && p.enabled)) console.log(id);
+  ' <"$TMP/codex-plugins.json" | tr -d '\r'
 }
 
 cursor_app_installed() {
@@ -568,7 +591,7 @@ rows() {
     echo "$agent-cli|Terminal version"
     echo "$agent-account|Account"
     for server in $(servers_for "$agent"); do echo "$agent-mcp-$server|$(service_name "$server") server"; done
-    [ "$agent" = claude ] && echo "claude-plugins|Plugins"
+    case "$agent" in claude | codex) echo "$agent-plugins|Plugins" ;; esac
     [ "$agent" = cursor ] && echo "cursor-editor|Cursor app" && echo "cursor-plugins|Cursor app plugins"
   done
   return 0
@@ -781,15 +804,29 @@ fix_skills() {
   fi
 }
 
+# marketplace_repo <plugin@marketplace>: the GitHub repo that marketplace comes from.
+marketplace_repo() {
+  node -e '
+    const s = JSON.parse(require("fs").readFileSync(".claude/settings.json", "utf8"));
+    console.log(s.extraKnownMarketplaces?.[process.argv[1]]?.source?.repo ?? "");
+  ' "${1#*@}" | tr -d '\r'
+}
+
+fix_codex_plugins() {
+  local plugin repo
+  codex_missing_plugins >"$TMP/codex-missing-plugins"
+  while read -r plugin; do
+    repo=$(marketplace_repo "$plugin")
+    [ -n "$repo" ] && run codex plugin marketplace add "$repo" </dev/null
+    if run codex plugin add "$plugin" </dev/null; then good "$plugin installed"; else bad "$plugin didn't install"; fi
+  done <"$TMP/codex-missing-plugins"
+}
+
 fix_claude_plugins() {
-  local plugin market repo
+  local plugin repo
   claude_missing_plugins >"$TMP/claude-missing-plugins"
   while read -r plugin; do
-    market=${plugin#*@}
-    repo=$(node -e '
-      const s = JSON.parse(require("fs").readFileSync(".claude/settings.json", "utf8"));
-      console.log(s.extraKnownMarketplaces?.[process.argv[1]]?.source?.repo ?? "");
-    ' "$market" | tr -d '\r')
+    repo=$(marketplace_repo "$plugin")
     [ -n "$repo" ] && run claude plugin marketplace add "$repo" </dev/null
     # Local scope keeps the change out of the committed .claude/settings.json.
     if run claude plugin install "$plugin" --scope local </dev/null; then good "$plugin installed"; else bad "$plugin didn't install"; fi
@@ -1180,6 +1217,8 @@ cmd_setup() {
     The link that shows Claude Code the shared skills"
   has_agent claude && pending claude-plugins && plan="$plan
     Claude Code plugins this repo uses"
+  has_agent codex && pending codex-plugins && plan="$plan
+    Codex plugins this repo uses"
 
   if [ -n "$plan" ]; then
     title "I'll install or create:"
@@ -1206,6 +1245,10 @@ cmd_setup() {
       if has_agent claude && has claude && has node; then
         title "Checking Claude Code plugins"
         fix_claude_plugins
+      fi
+      if has_agent codex && has codex && has node; then
+        title "Checking Codex plugins"
+        fix_codex_plugins
       fi
     else
       say "  Skipped. Nothing was installed."
