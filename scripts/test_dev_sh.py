@@ -232,6 +232,11 @@ class DevShTest(unittest.TestCase):
         if WINDOWS:
             self.env["LOCALAPPDATA"] = str(self.home / "AppData")
             self.env["USERPROFILE"] = str(self.home)
+            # Git Bash puts its own tools, such as curl, ahead of PATH. Every script reads this
+            # file first, so the fakes win again.
+            first = self.home / "fakes-first.sh"
+            first.write_text(f"PATH=\"$(cygpath -u '{self.bin.as_posix()}'):$PATH\"\n", newline="\n")
+            self.env["BASH_ENV"] = first.as_posix()
 
         self.git("init", "-q", "--bare", str(self.home / "origin.git"))
         self.git("init", "-q", "-b", "main")
