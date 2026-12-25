@@ -58,9 +58,9 @@ it will change and asks first. It only changes your computer, never a file the t
 | Web and API packages, Codex plugins, skills, MCP servers            | The one in the repo, so all of us have the same          |
 | The code itself                                                     | The newest `main`, if you're on `main`. Other branches are left alone |
 
-Shared versions change through PRs. Dependabot opens them weekly for packages and GitHub
-Actions. Skills, the Playwright MCP server, Codex plugins and the Supabase CLI are bumped by
-hand: see `docs/ai/README.md`.
+Shared versions change through two weekly PRs: Dependabot's for packages and GitHub Actions,
+and "Weekly tool updates" for skills, the Playwright MCP server, Codex plugins and the
+Supabase CLI. Details: `docs/ai/README.md`.
 
 Setup never asks for keys or prints them. It creates `web/.env.local` and `api/.env`, tells
 you which values are blank and opens the page where you find them. Blank AI keys are only a

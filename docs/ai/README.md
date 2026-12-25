@@ -215,19 +215,18 @@ Its instructions are rewritten for Codex's own tools and models.
 
 ## Updating shared versions
 
-`dev update` brings one person's computer up to date and never edits these files. Moving the
-whole team to a newer version is a PR. Dependabot opens it for web and API packages and
-GitHub Actions. It can't read the ones below, so bump them by hand:
+`dev update` brings one person's computer up to date and never edits shared files. Moving the
+whole team to a newer version is a PR, and two of them open by themselves every week:
 
-| What                  | How                                                                             |
-| --------------------- | ------------------------------------------------------------------------------- |
-| Skills                | `npx skills check -p` lists newer ones, `npx skills update -p` installs them    |
-| Playwright MCP server | Version in `.ai/mcp.servers.json`, then `python3 scripts/sync-mcp.py`           |
-| Codex plugins         | `ref` in `.ai/codex-plugins.json`                                               |
-| Supabase CLI          | Version in `.github/workflows/ci.yml`, `db-deploy.yml` and `AGENTS.md`          |
+- **Dependabot:** web and API packages, and GitHub Actions.
+- **The "Weekly tool updates" workflow:** skills (`skills-lock.json`), the Playwright MCP
+  server (`.ai/mcp.servers.json`), Codex plugins (`.ai/codex-plugins.json`) and the Supabase
+  CLI (`supabase/.cli-version`). Run it any time from the Actions tab, or run
+  `python3 scripts/bump-shared-tools.py` to make the same changes in your branch.
 
-`skills-lock.json` only records the versions we have. It doesn't follow the skills' own
-repos. Read what changed before merging: skills run with your agent's full permissions.
+Click **Approve workflows** on the second kind, because GitHub doesn't start CI on it
+otherwise. Read what changed before merging: skills and plugins run with your agent's full
+permissions.
 
 ## Known quirks
 
