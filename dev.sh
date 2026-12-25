@@ -17,6 +17,7 @@ REQUIRED_ENV=" NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY NEX
 BLOCK_BEGIN="# >>> dialectic dev command >>>"
 BLOCK_END="# <<< dialectic dev command <<<"
 
+START_DIR=$PWD
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 1
 cd "$ROOT" || exit 1
 
@@ -31,7 +32,7 @@ FINISHED=0
 cleanup() {
   rm -rf "$TMP"
   [ -t 1 ] && printf '\033[?25h'
-  [ "$FINISHED" = 1 ] || printf '\n\nStopped. Run dev %s to pick up where you left off.\n' "${COMMAND:-setup}"
+  [ "$FINISHED" = 1 ] || printf '\n\nStopped. Run %s %s to pick up where you left off.\n' "$(dev_name)" "${COMMAND:-setup}"
 }
 trap cleanup EXIT
 
@@ -536,8 +537,10 @@ check_cursor() {
 }
 
 check_command() {
-  if [ -n "$(command_file)" ] && grep -qF "dialectic dev command" "$(command_file)" 2>/dev/null; then
+  if dev_works_here; then
     put command ok "installed"
+  elif is_our_command "$(command_file)" && has_profile_block; then
+    put command ok "installed; open a new terminal to use it"
   else
     put command warn "not installed; use ./dev.sh instead"
   fi
@@ -925,25 +928,44 @@ create_env_files() {
 
 # ---------------------------------------------------------------- the dev command
 
+# The dev command is a small script in a folder on PATH, not a shell function, because
+# terminals that are already open find a new script but don't read their profile again.
 command_file() {
   if [ "$OS" = windows ]; then
-    [ -n "${LOCALAPPDATA:-}" ] && echo "$(cygpath -u "$LOCALAPPDATA")/Microsoft/WindowsApps/dev.cmd"
-    return
+    [ -n "${LOCALAPPDATA:-}" ] && echo "$(cygpath -u "$LOCALAPPDATA")/Microsoft/WindowsApps/dev"
+  else
+    echo "$HOME/.local/bin/dev"
   fi
+}
+
+profile_file() {
+  [ "$OS" = windows ] && echo "$HOME/.bashrc" && return
   case "${SHELL:-}" in
     */zsh) echo "${ZDOTDIR:-$HOME}/.zshrc" ;;
     */bash) if [ "$OS" = mac ]; then echo "$HOME/.bash_profile"; else echo "$HOME/.bashrc"; fi ;;
   esac
 }
 
+has_profile_block() { grep -qxF "$BLOCK_BEGIN" "$(profile_file)" 2>/dev/null; }
+is_our_command() { [ -f "$1" ] && grep -q "dialectic dev command" "$1"; }
+
+# What typing dev runs in the terminal this script was started from, if anything.
+dev_here() { (PATH=${ORIGINAL_PATH:-$PATH} && hash -r && command -v dev); }
+dev_works_here() { is_our_command "$(dev_here)"; }
+dev_name() { if dev_works_here; then echo dev; else echo ./dev.sh; fi; }
+
 # shell_block <profile>
 shell_block() {
   local dir old new_path=$ORIGINAL_PATH
   old=$(sed -n "/^$BLOCK_BEGIN\$/,/^$BLOCK_END\$/p" "$1")
   echo "$BLOCK_BEGIN"
+  # The dev command is in this folder, so make sure every new terminal has it.
+  dir="$HOME/.local/bin"
+  echo "case \":\$PATH:\" in *\":$dir:\"*) ;; *) export PATH=\"$dir:\$PATH\" ;; esac"
+  new_path="$dir:$new_path"
   # Folders with tools this setup uses that a new terminal wouldn't find by itself. Once
   # the block has such a line, this terminal's PATH has the folder too, so keep the line.
-  for dir in "$HOME/.local/bin" "$BREW_HOME/bin" "$BREW_HOME/opt/node@$NODE_MAJOR/bin"; do
+  for dir in "$BREW_HOME/bin" "$BREW_HOME/opt/node@$NODE_MAJOR/bin"; do
     if ! printf '%s\n' "$old" | grep -qF "export PATH=\"$dir:"; then
       [ -d "$dir" ] || continue
       case ":$new_path:" in *":$dir:"*) continue ;; esac
@@ -953,20 +975,6 @@ shell_block() {
     echo "export PATH=\"$dir:\$PATH\""
     new_path="$dir:$new_path"
   done
-  cat <<'EOF'
-function dev {
-  local dir="$PWD"
-  while [ -n "$dir" ]; do
-    if [ -f "$dir/dev.sh" ] && [ -f "$dir/.ai/mcp.servers.json" ]; then
-      bash "$dir/dev.sh" "$@"
-      return
-    fi
-    dir="${dir%/*}"
-  done
-  echo "dev: run this inside the Dialectic.ai repo" >&2
-  return 1
-}
-EOF
   echo "$BLOCK_END"
 }
 
@@ -982,6 +990,22 @@ write_shell_block() {
   shell_block "$file" >>"$TMP/profile"
   # Write through the existing file, so a profile that is a symlink stays one.
   cat "$TMP/profile" >"$file"
+}
+
+write_command() {
+  cat >"$1" <<'EOF' && chmod +x "$1"
+#!/usr/bin/env bash
+# dialectic dev command: runs dev.sh from the copy of the repo you're in.
+dir=$PWD
+while [ -n "$dir" ]; do
+  if [ -f "$dir/dev.sh" ] && [ -f "$dir/.ai/mcp.servers.json" ]; then
+    exec bash "$dir/dev.sh" "$@"
+  fi
+  dir=${dir%/*}
+done
+echo "dev: run this inside the Dialectic.ai repo" >&2
+exit 1
+EOF
 }
 
 # PowerShell and cmd both find .cmd files in this folder, which Windows puts on every
@@ -1010,23 +1034,41 @@ write_windows_command() {
 }
 
 install_command() {
-  local file
+  local file other profile
   file=$(command_file)
-  if [ -z "$file" ]; then
-    warn "I don't know how to add a command to this shell. Use ./dev.sh instead of dev."
-    return
-  fi
-  if [ "$OS" = windows ]; then
-    if [ -e "$file" ] && ! grep -q "dialectic dev command" "$file"; then
-      warn "You already have a different dev command at $file. Use ./dev.sh instead."
+  [ -n "$file" ] || return
+  for other in "$file" "$(dev_here)"; do
+    if [ -e "$other" ] && ! is_our_command "$other"; then
+      warn "You already have a different dev command at $other. Use ./dev.sh instead."
       return
     fi
-    mkdir -p "$(dirname "$file")" && write_windows_command "$file" && good "dev works in PowerShell and Command Prompt"
-    write_shell_block "$HOME/.bashrc" && good "dev works in Git Bash"
-  else
-    write_shell_block "$file" && good "Added dev to $file"
+  done
+  mkdir -p "$(dirname "$file")" && write_command "$file" || return
+  [ "$OS" = windows ] && write_windows_command "$file.cmd"
+  profile=$(profile_file)
+  if [ -n "$profile" ]; then
+    write_shell_block "$profile"
+  elif ! dev_works_here; then
+    warn "Add $(dirname "$file") to your PATH to use dev."
   fi
-  NEW_COMMAND=1
+  good "Added the dev command"
+}
+
+# Runs last in setup. A script can't change the PATH of the terminal that started it, so if
+# dev doesn't work there yet, put a new shell in its place.
+make_dev_work_here() {
+  if ! is_our_command "$(command_file)" || dev_works_here; then return; fi
+  if [ "$INTERACTIVE" = 0 ] || [ "$OS" = windows ] || [ -z "$(profile_file)" ]; then
+    say "  Open a new terminal to use the dev command."
+    return
+  fi
+  say
+  say "  Reloading your shell, so you can type dev in this terminal."
+  rm -rf "$TMP"
+  cd "$START_DIR" || return
+  export PATH=$ORIGINAL_PATH
+  # Bash on a Mac reads .bash_profile only as a login shell.
+  if [ "$OS" = mac ]; then exec "$SHELL" -l; else exec "$SHELL" -i; fi
 }
 
 # ---------------------------------------------------------------- signing in
@@ -1548,14 +1590,15 @@ cmd_setup() {
   print_report
 
   if is command warn && [ -n "$(command_file)" ]; then
-    if ask "Add a dev command, so you can type dev instead of ./dev.sh?"; then install_command; fi
+    # People who said yes to an earlier version have the block in their profile already.
+    if has_profile_block ||
+      ask "Add a dev command, so you can type dev instead of ./dev.sh?"; then install_command; fi
     check_command
   fi
 
   if [ -z "$(blockers)" ]; then
     title "${GREEN}You're already set up. Nothing to do.${RESET}"
     say "  Run dev start to open the app, or dev help to see everything."
-    [ "${NEW_COMMAND:-0}" = 1 ] && say "  Open a new terminal to use the dev command."
     return 0
   fi
 
@@ -1636,7 +1679,6 @@ cmd_setup() {
   title "Final check"
   run_all_checks
   print_report
-  [ "${NEW_COMMAND:-0}" = 1 ] && say && say "  Open a new terminal to use the dev command."
   finish
 }
 
@@ -1914,4 +1956,5 @@ case "${COMMAND:-help}" in
 esac
 CODE=$?
 FINISHED=1
+[ "$COMMAND" = setup ] && make_dev_work_here
 exit "$CODE"

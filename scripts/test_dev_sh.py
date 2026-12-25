@@ -8,6 +8,7 @@ The fakes remember what was "installed", "approved" and "signed in" as files und
 
 Windows has no pseudo-terminal in Python, so the interactive tests are skipped there.
 """
+import itertools
 import json
 import os
 import re
@@ -337,8 +338,10 @@ class DevShTest(unittest.TestCase):
         )
         return done.returncode, done.stdout.decode("utf-8", "replace")
 
-    def talk(self, args, script, timeout=60, on=None):
-        """Run in a pseudo-terminal, answering each (pattern, keys) pair in order."""
+    def talk(self, args, script, timeout=60, shell=None):
+        """Run in a pseudo-terminal, answering each (pattern, keys) pair in order.
+
+        With shell, start that shell instead, as a teammate's terminal does."""
         import pty
 
         pid, fd = pty.fork()
@@ -346,7 +349,8 @@ class DevShTest(unittest.TestCase):
             # Background jobs ignore Ctrl+C, and that would carry over to dev.sh.
             signal.signal(signal.SIGINT, signal.SIG_DFL)
             os.chdir(self.repo)
-            os.execve(BASH, [BASH, "dev.sh", *args], self.env)
+            command = shell or [BASH, "dev.sh", *args]
+            os.execve(command[0], command, self.env)
         output, position, steps, deadline = "", 0, list(script), time.time() + timeout
         code = None
         try:
@@ -735,12 +739,11 @@ class SetupTests(DevShTest):
             (r"open the Vercel sign-in for Claude Code", enter),
             (r"open the Supabase sign-in for Claude Code", enter),
             (r"open the Render sign-in for Claude Code", enter),
-            (r"You're ready to build", ""),
+            (r"Reloading your shell", "exit" + enter),
         ])
         self.assertReady(code, out)
         self.assertIn("supabase.com/dashboard/project/", (self.state / "opened").read_text())
         profile = (self.home / ".zshrc").read_text()
-        self.assertIn("function dev", profile)
         self.assertIn(f'export PATH="{self.home}/.local/bin:$PATH"', profile)
 
         # A new terminal has that folder on its PATH. Updating the block must keep it.
@@ -917,8 +920,11 @@ class SetupTests(DevShTest):
 
 @unittest.skipIf(WINDOWS, "zsh and bash profiles")
 class ShellCommandTests(DevShTest):
+    ADD = (r"Add a dev command", "\r")
+    EXIT = (r"Reloading your shell", "exit\r")
+
     def add_command(self):
-        return self.talk(["setup", "--agent", "codex"], [(r"Add a dev command", "\r")])
+        return self.talk(["setup", "--agent", "codex"], [self.ADD, self.EXIT])
 
     def test_profile_keeps_everything_else(self):
         self.ready_machine("codex")
@@ -927,9 +933,46 @@ class ShellCommandTests(DevShTest):
         self.add_command()
         once = profile.read_text()
         self.assertTrue(once.startswith("export MINE=1\n"))
-        # Running it again replaces the block instead of adding another.
-        profile.write_text(once.replace("dialectic dev command", "dialectic dev command", 1))
-        self.assertEqual(once.count("function dev"), 1)
+        # An earlier version put a function in the block. It is replaced without asking.
+        (self.home / ".local/bin/dev").unlink()
+        profile.write_text(once.replace("case ", "function dev { old; }\ncase ", 1))
+        code, out = self.talk(["setup", "--agent", "codex"], [self.EXIT])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(profile.read_text(), once)
+
+    def test_dev_works_in_the_terminal_that_ran_setup(self):
+        self.ready_machine("codex")
+        local = self.home / ".local/bin"
+        path = self.env["PATH"]
+        result = self.home / "result"
+        for name, on_path in itertools.product(("zsh", "bash"), (True, False)):
+            shell = shutil.which(name)
+            if not shell:
+                continue
+            with self.subTest(shell=name, on_path=on_path):
+                shutil.rmtree(local, ignore_errors=True)
+                result.unlink(missing_ok=True)
+                for profile in (".zshrc", ".bashrc", ".bash_profile"):
+                    (self.home / profile).write_text("")
+                self.env.update(SHELL=shell, PATH=path + (f":{local}" if on_path else ""))
+                # Typing dev first makes the shell remember that there is no such command.
+                start = f"cd web; dev; {BASH} ../dev.sh setup --agent codex\r"
+                check = f"dev help >'{result}'; pwd >>'{result}'; exit\r"
+                script = [(r"[%$#] ", start), self.ADD]
+                script += [(r"already set up[\s\S]*[%$#] ", check + "exit\r")] if on_path else [
+                    (r"Reloading your shell[\s\S]*[%$#] ", check), (r"exit[\s\S]*[%$#] ", "exit\r")]
+                _, out = self.talk([], script, shell=[shell, "-i"])
+                self.assertEqual("Reloading" in out, not on_path, out)
+                self.assertIn("dev setup", result.read_text(), out)
+                self.assertTrue(result.read_text().rstrip().endswith("/web"), "moved to another folder")
+
+    def test_someone_elses_dev_is_left_alone(self):
+        self.ready_machine("codex")
+        self.write_fake(self.bin / "dev", "echo mine\n")
+        code, out = self.talk(["setup", "--agent", "codex"], [self.ADD])
+        self.assertEqual(code, 0, out)
+        self.assertIn("already have a different dev command", out)
+        self.assertFalse((self.home / ".local/bin/dev").exists())
 
     def test_new_terminals_find_homebrew_tools(self):
         """Someone who skipped the PATH step that Homebrew prints when it's installed."""
