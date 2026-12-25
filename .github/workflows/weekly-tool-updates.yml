@@ -1,5 +1,5 @@
-# Dependabot for the tools Dependabot can't read: skills, the Playwright MCP server, the
-# Codex plugins and the Supabase CLI. Opens one PR a week, or updates the one that's open.
+# Dependabot for the tools Dependabot can't read: skills, pinned MCP servers, the Codex
+# plugins and the Supabase CLI. Opens one PR a week, or updates the one that's open.
 # Runs at the same time as .github/dependabot.yml: Friday 11:51 PM Eastern in winter,
 # 12:51 AM Saturday in summer. Keep the two in step.
 #

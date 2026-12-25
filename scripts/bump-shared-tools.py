@@ -4,8 +4,8 @@
     python scripts/bump-shared-tools.py
 
 Changes files and prints a summary; it commits nothing. The "Weekly tool updates" workflow
-runs it and opens a PR. Covers the skills in skills-lock.json, the Playwright MCP server,
-the Codex plugins and the Supabase CLI.
+runs it and opens a PR. Covers the skills in skills-lock.json, the MCP servers pinned to a
+version (npx or uvx), the Codex plugins and the Supabase CLI.
 """
 
 import json
@@ -34,6 +34,11 @@ def open_url(url):
 def npm_latest(package):
     with open_url(f"https://registry.npmjs.org/{package}/latest") as page:
         return json.load(page)["version"]
+
+
+def pypi_latest(package):
+    with open_url(f"https://pypi.org/pypi/{package}/json") as page:
+        return json.load(page)["info"]["version"]
 
 
 def bump_skills():
@@ -70,30 +75,42 @@ def git_show(path):
     ).stdout
 
 
-def bump_playwright():
-    text = read(".ai/mcp.servers.json")
-    old = re.search(r"@playwright/mcp@([\d.]+)", text)[1]
-    new = npm_latest("@playwright/mcp")
-    if new != old:
-        for path in (".ai/mcp.servers.json", "docs/ai/README.md"):
-            write(path, read(path).replace(f"@playwright/mcp@{old}", f"@playwright/mcp@{new}"))
-        subprocess.run([sys.executable, "scripts/sync-mcp.py"], cwd=ROOT, check=True,
-                       stdout=subprocess.DEVNULL)
-        url = f"https://github.com/microsoft/playwright-mcp/compare/v{old}...v{new}"
-        yield f"Playwright MCP server: [{old} to {new}]({url})"
+def bump_mcp_servers():
+    registries = {
+        "npx": (npm_latest, "https://www.npmjs.com/package/"),
+        "uvx": (pypi_latest, "https://pypi.org/project/"),
+    }
+    for name, server in json.loads(read(".ai/mcp.servers.json"))["servers"].items():
+        if server.get("command") not in registries:
+            continue
+        latest, page = registries[server["command"]]
+        for arg in server.get("args", []):
+            # <package>@1.2.3, or <package>==1.2.3 for Python
+            pin = re.fullmatch(r"(@?[^@=\s]+)(@|==)(\d[\w.+-]*)", arg)
+            if not pin:
+                continue
+            package, separator, old = pin.groups()
+            new = latest(package)
+            if new == old:
+                continue
+            for path in (".ai/mcp.servers.json", "docs/ai/README.md"):
+                write(path, read(path).replace(arg, f"{package}{separator}{new}"))
+            subprocess.run([sys.executable, "scripts/sync-mcp.py"], cwd=ROOT, check=True,
+                           stdout=subprocess.DEVNULL)
+            yield f"MCP server `{name}`: [{package}]({page}{package}) {old} to {new}"
 
 
 def bump_codex_plugins():
     path = ".ai/codex-plugins.json"
-    text = read(path)
-    for name, plugin in json.loads(text).items():
+    plugins = json.loads(read(path))
+    for name, plugin in plugins.items():
         old = plugin["ref"]
         # GitHub redirects this page to the newest stable release.
         with open_url(f"https://github.com/{plugin['repo']}/releases/latest") as page:
             new = page.url.rsplit("/", 1)[1]
         if new != old and re.fullmatch(r"v[\d.]+", new):
-            text = text.replace(f'"ref": "{old}"', f'"ref": "{new}"')
-            write(path, text)
+            plugin["ref"] = new
+            write(path, json.dumps(plugins, indent=2) + "\n")
             url = f"https://github.com/{plugin['repo']}/compare/{old}...{new}"
             yield f"Codex plugin `{name}`: [{old} to {new}]({url})"
 
@@ -108,7 +125,7 @@ def bump_supabase():
 
 
 def main():
-    for bump in (bump_skills, bump_playwright, bump_codex_plugins, bump_supabase):
+    for bump in (bump_skills, bump_mcp_servers, bump_codex_plugins, bump_supabase):
         for line in bump():
             print(f"- {line}")
 

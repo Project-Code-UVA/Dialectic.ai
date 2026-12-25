@@ -9,6 +9,10 @@ Pick the kind of tool, follow its steps, then run the checks at the bottom. Neve
 generated files by hand (`.mcp.json`, `.cursor/mcp.json`, the generated block in
 `.codex/config.toml`). On Mac/Linux run Python as `python3`; on Windows as `python`.
 
+`dev.sh` and its tests need no changes: `dev setup` and `dev status` read the files below.
+Tell the user that teammates run `dev setup` after they pull. It installs what's new and
+walks them through approvals and sign-ins.
+
 ## An MCP server (all three tools)
 
 1. Edit `.ai/mcp.servers.json` and add, change or remove the entry under `servers`.
@@ -20,12 +24,16 @@ generated files by hand (`.mcp.json`, `.cursor/mcp.json`, the generated block in
      registration and the vendor documents a public client ID per tool, add
      `"oauth_client_ids": {"claude": "...", "cursor": "...", "codex": "..."}` (see the
      `render` entry). Never add a client secret.
-   - Never write secrets. List variable NAMES in `env_vars`; each person sets them in
-     their own environment, and tell the user which variables to set.
+   - Pin the version of an `npx` or `uvx` package (`<package>@1.2.3`). The weekly updater
+     only moves pinned ones. It can't update other commands, such as `docker`; tell the user.
+   - Never write secrets. A local server that needs a key lists the variable NAMES in
+     `env_vars`; each person sets them on their own computer, and `dev status` names any that
+     are missing. Tell the user which variables to set.
    - To skip a tool, set `"targets"`, e.g. `["claude", "cursor"]`.
 2. Run `python3 scripts/sync-mcp.py` to regenerate all three config files.
-3. If the server needs a login or a local install, add a line to the "First-use steps"
-   in `docs/ai/README.md`.
+3. If the server needs a login, a key or a local install, add a line to the "First-use
+   steps" in `docs/ai/README.md`. For a key, say where to get it: `dev setup` sends people
+   there.
 
 ## A skill (all three tools)
 
@@ -53,12 +61,7 @@ committing: skills run with full agent permissions.
    `"plugin-name@marketplace-name": true`. Example:
    `"extraKnownMarketplaces": {"acme": {"source": {"source": "github", "repo": "acme/plugins"}}}`
    and `"enabledPlugins": {"formatter@acme": true}`.
-2. Tell the user: teammates see a trust prompt the first time they open the repo in
-   Claude Code. If a plugin shows "enabled in project settings but isn't installed",
-   they run `claude plugin install <plugin>@<marketplace> --scope project` once. If
-   the install says the marketplace has not been added, run
-   `CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1 claude -p /usage`, then retry the install.
-3. Codex and Cursor do not pick up Claude plugins (see their sections below). If the plugin
+2. Codex and Cursor do not pick up Claude plugins (see their sections below). If the plugin
    ships skills or an MCP server worth sharing, add those via the sections above too.
 
 ## A Codex plugin (Codex only)
@@ -67,20 +70,18 @@ committing: skills run with full agent permissions.
 2. In `.ai/codex-plugins.json`, add `"plugin-name@marketplace-name"` with its GitHub `repo`
    and `ref`, a release tag such as `v1.2.3` that matches the plugin's version. If the plugin
    has a hook, add `"hook": true` so `dev.sh` asks each person to approve it.
-3. Tell the user: teammates run `./dev.sh setup` after they pull. Codex installs plugins for
-   all of a person's projects, not just this one.
+3. Tell the user: Codex installs plugins for all of a person's projects, not just this one.
 
 ## A Cursor plugin (Cursor only)
 
 1. In `.cursor/settings.json`, enable the plugin under `plugins` with the marketplace
    plugin name. Example: `"plugins": {"pstack": {"enabled": true}}`.
-2. Tell the user: teammates run `./dev.sh setup` or reload the Cursor window after they pull. Codex and Claude
-   Code do not pick up Cursor plugins. If the plugin ships skills worth sharing, add
-   those via the skill section too.
+2. Codex and Claude Code do not pick up Cursor plugins. If the plugin ships skills worth
+   sharing, add those via the skill section too.
 
 ## Checks before committing
 
 - `python3 scripts/sync-mcp.py --check` prints "MCP configs are in sync."
-- `.claude/settings.json` and `.cursor/settings.json` are still valid JSON.
+- `python3 scripts/test_dev_sh.py SharedToolTests` passes: `dev.sh` finds the new tool.
 - Commit the source change and every generated file together on a branch named
   `<Name>/ai/<short-kebab-slug>`, push it, and open a PR into `main`.

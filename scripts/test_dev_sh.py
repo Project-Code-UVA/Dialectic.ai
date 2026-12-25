@@ -8,6 +8,9 @@ The fakes remember what was "installed", "approved" and "signed in" as files und
 
 Windows has no pseudo-terminal in Python, so the interactive tests are skipped there.
 """
+import contextlib
+import copy
+import importlib.util
 import itertools
 import json
 import os
@@ -31,6 +34,25 @@ BASH = os.environ.get("DEV_TEST_BASH") or (
 )
 SERVERS = ["playwright", "vercel", "supabase", "render"]
 LOGINS = ["vercel", "supabase", "render"]
+CODEX_PSTACK = "1.0.2"
+# The tools in the tests' copy of the repo. They match the fakes below, not the real repo, so
+# adding a tool to the project never breaks these tests. SharedToolTests reads the real files.
+TOOLS = {
+    ".ai/mcp.servers.json": {"servers": {
+        "playwright": {"type": "stdio", "command": "npx", "args": ["-y", "@playwright/mcp@0.0.1"]},
+        "vercel": {"type": "http", "url": "https://mcp.vercel.com"},
+        "supabase": {"type": "http", "url": "https://mcp.supabase.com/mcp?project_ref=abc123&read_only=true"},
+        "render": {"type": "http", "url": "https://mcp.render.com/mcp"},
+    }},
+    ".ai/codex-plugins.json": {
+        "pstack@pstack-claude": {"repo": "michael-denyer/pstack-claude", "ref": f"v{CODEX_PSTACK}", "hook": True},
+    },
+    ".claude/settings.json": {
+        "extraKnownMarketplaces": {"cursor-plugins": {"source": {"source": "github", "repo": "cursor/plugins"}}},
+        "enabledPlugins": {"pstack@cursor-plugins": True},
+    },
+    ".cursor/settings.json": {"plugins": {"cursor-team-kit": {"enabled": True}, "pstack": {"enabled": True}}},
+}
 
 FAKES = {
     "claude": r"""
@@ -163,14 +185,15 @@ esac
 }
 
 
-CODEX_PLUGINS = json.loads((ROOT / ".ai/codex-plugins.json").read_text())
-CODEX_PSTACK = CODEX_PLUGINS["pstack@pstack-claude"]["ref"].removeprefix("v")
-
 # The rest doesn't depend on the system, and Windows is slow at starting processes.
 WINDOWS_TESTS = {
     "CommandTests.test_help",
     "CommandTests.test_check_passes_and_fails",
     "CommandTests.test_start_stops_both_when_one_crashes",
+    "SharedToolTests.test_finds_added_tools",
+    "SharedToolTests.test_finds_the_tools_in_this_repo",
+    "SharedToolTests.test_names_the_keys_a_server_needs",
+    "SharedToolTests.test_weekly_updater_moves_every_pinned_tool",
     "StatusTests.test_broken_skills_link",
     "StatusTests.test_no_push_access",
     "StatusTests.test_ready_machine",
@@ -204,6 +227,7 @@ class DevShTest(unittest.TestCase):
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
+        self.write_tools(TOOLS)
         # On Windows this needs Developer Mode, as the repo itself does.
         (self.repo / ".claude/skills").symlink_to(
             os.path.join("..", ".agents", "skills"), target_is_directory=True)
@@ -255,6 +279,10 @@ class DevShTest(unittest.TestCase):
         text = '#!/usr/bin/env bash\nS="$HOME/state"\n' + body.lstrip("\n")
         path.write_text(text, encoding="utf-8", newline="\n")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+    def write_tools(self, tools):
+        for name, content in tools.items():
+            (self.repo / name).write_text(json.dumps(content, indent=2) + "\n", encoding="utf-8")
 
     def git(self, *args):
         subprocess.run(["git", *args], cwd=self.repo, env=self.env, check=True, capture_output=True)
@@ -514,6 +542,89 @@ class StatusTests(DevShTest):
             link.write_text("../.agents/skills")  # what Windows checks out without symlinks
         _, out = self.dev("status", "--agent", "claude")
         self.assertRegex(out, r"✘ Shared skills")
+
+
+class SharedToolTests(DevShTest):
+    """Tools are added by editing these files. dev.sh has to pick them up by itself."""
+
+    def assertFindsAll(self, tools):
+        self.write_tools(tools)
+        _, out = self.dev("status", "--agent", "claude,codex,cursor")
+        for agent, heading in (("claude", "Claude Code"), ("codex", "Codex"), ("cursor", "Cursor")):
+            section = re.search(rf"^{heading}\n((?:  .*\n)+)", out, re.M)[1].lower()
+            for name, server in tools[".ai/mcp.servers.json"]["servers"].items():
+                self.assertEqual(f"{name} server" in section, agent in server.get("targets", [agent]), out)
+        plugins = [*tools[".ai/codex-plugins.json"], *tools[".claude/settings.json"]["enabledPlugins"],
+                   *tools[".cursor/settings.json"]["plugins"]]
+        for plugin in plugins:
+            self.assertRegex(out, rf"✘ Plugins +(missing|not downloaded yet):.* {re.escape(plugin)}\b")
+        return out
+
+    def test_finds_the_tools_in_this_repo(self):
+        self.have("npm", "uv", "claude", "codex", "cursor-agent", "gh")
+        self.assertFindsAll({name: json.loads((ROOT / name).read_text(encoding="utf-8")) for name in TOOLS})
+
+    def test_finds_added_tools(self):
+        self.have("npm", "uv", "claude", "codex", "cursor-agent", "gh")
+        tools = copy.deepcopy(TOOLS)
+        tools[".ai/mcp.servers.json"]["servers"] |= {
+            "acme": {"type": "http", "url": "https://mcp.example.com"},
+            "acme-local": {"type": "stdio", "command": "npx", "args": [], "targets": ["claude", "cursor"]},
+        }
+        tools[".ai/codex-plugins.json"]["tidy@acme"] = {"repo": "acme/tidy", "ref": "v1.0.0"}
+        tools[".claude/settings.json"]["enabledPlugins"]["formatter@acme"] = True
+        tools[".cursor/settings.json"]["plugins"]["acme-kit"] = {"enabled": True}
+        self.assertFindsAll(tools)
+
+    def test_names_the_keys_a_server_needs(self):
+        self.ready_machine("claude", "codex")
+        tools = copy.deepcopy(TOOLS)
+        tools[".ai/mcp.servers.json"]["servers"]["playwright"]["env_vars"] = ["ACME_KEY", "ACME_ID"]
+        self.write_tools(tools)
+        self.env["ACME_ID"] = "secret-value"
+        code, out = self.dev("status", "--agent", "claude,codex")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(len(re.findall(r"✘ Playwright server +needs the environment variable ACME_KEY\n", out)), 2, out)
+        self.assertNotIn("secret-value", out)
+        self.env["ACME_KEY"] = "secret-value"
+        code, out = self.dev("status", "--agent", "claude,codex")
+        self.assertEqual(code, 0, out)
+        # Approving the server comes first.
+        (self.state / "claude-trust").unlink()
+        del self.env["ACME_KEY"]
+        _, out = self.dev("status", "--agent", "claude")
+        self.assertRegex(out, r"✘ Playwright server +needs your approval")
+
+    def test_weekly_updater_moves_every_pinned_tool(self):
+        spec = importlib.util.spec_from_file_location("bump", ROOT / "scripts/bump-shared-tools.py")
+        bump = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bump)
+        bump.ROOT = self.repo
+        bump.npm_latest = {"@playwright/mcp": "0.0.1", "acme-mcp": "2.0.0"}.__getitem__
+        bump.pypi_latest = {"acme-py": "3.1"}.__getitem__
+        newest = {"michael-denyer/pstack-claude": "v1.0.3", "acme/tidy": f"v{CODEX_PSTACK}"}
+        bump.open_url = lambda url: contextlib.nullcontext(
+            type("Page", (), {"url": f"x/{newest[url.split('.com/')[1].removesuffix('/releases/latest')]}"}))
+        tools = copy.deepcopy(TOOLS)
+        servers = tools[".ai/mcp.servers.json"]["servers"]
+        servers["acme"] = {"type": "stdio", "command": "npx", "args": ["-y", "acme-mcp@1.0.0"]}
+        servers["acme-py"] = {"type": "stdio", "command": "uvx", "args": ["--from", "acme-py==3.0", "acme"]}
+        servers["loose"] = {"type": "stdio", "command": "npx", "args": ["-y", "loose-mcp"]}
+        # On the same version as another plugin, but already the newest.
+        tools[".ai/codex-plugins.json"]["tidy@acme"] = {"repo": "acme/tidy", "ref": f"v{CODEX_PSTACK}"}
+        self.write_tools(tools)
+
+        self.assertEqual(len([*bump.bump_mcp_servers(), *bump.bump_codex_plugins()]), 3)
+        text = {name: (self.repo / name).read_text(encoding="utf-8") for name in (*TOOLS, ".mcp.json")}
+        for name in (".ai/mcp.servers.json", ".mcp.json"):
+            for pin in ("@playwright/mcp@0.0.1", "acme-mcp@2.0.0", "acme-py==3.1", '"loose-mcp"'):
+                self.assertIn(pin, text[name])
+        plugins = json.loads(text[".ai/codex-plugins.json"])
+        self.assertEqual([p["ref"] for p in plugins.values()], ["v1.0.3", f"v{CODEX_PSTACK}"])
+
+        # Nothing pinned at all is fine too.
+        self.write_tools({".ai/mcp.servers.json": {"servers": {}}})
+        self.assertEqual([*bump.bump_mcp_servers()], [])
 
 
 class UpdateTests(DevShTest):

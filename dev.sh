@@ -546,6 +546,27 @@ check_command() {
   fi
 }
 
+# Servers list the environment variables they need in env_vars. An agent can call a server
+# ready without them, so look for ourselves. Prints names, never values.
+check_server_keys() {
+  local server names
+  has node || return
+  while read -r server names; do
+    [ -n "$server" ] || continue
+    if is "$1-mcp-$server" ok || [ "$(detail "$1-mcp-$server")" = "not connecting" ]; then
+      put "$1-mcp-$server" todo "needs the environment variable $names"
+    fi
+  done <<EOF
+$(node -e '
+    const { servers } = JSON.parse(require("fs").readFileSync(".ai/mcp.servers.json", "utf8"));
+    for (const [name, s] of Object.entries(servers)) {
+      const blank = (s.env_vars ?? []).filter((key) => !process.env[key]);
+      if (blank.length) console.log(name + " " + blank.join(", "));
+    }
+  ' | tr -d '\r')
+EOF
+}
+
 run_group() {
   case "$1" in
     tools)
@@ -563,7 +584,10 @@ run_group() {
       check_command &
       ;;
     updates) check_updates ;;
-    claude | codex | cursor) "check_$1" ;;
+    claude | codex | cursor)
+      "check_$1"
+      check_server_keys "$1"
+      ;;
   esac
   wait
 }
@@ -1226,6 +1250,10 @@ sign_in_agent() {
   for server in $(servers_where "$agent" '*sign-in*'); do sign_in_server "$agent" "$server"; done
   for server in $(servers_where "$agent" '*not connecting*'); do
     warn "$(service_name "$server") isn't connecting. Check your internet, then run dev status."
+  done
+  for server in $(servers_where "$agent" '*environment variable*'); do
+    warn "$(service_name "$server") $(detail "$agent-mcp-$server")."
+    note "docs/ai/README.md says where to get it. Set it on your computer, then open a new terminal."
   done
   [ "$agent" = cursor ] || return 0
   is cursor-account ok && download_cursor_plugins
