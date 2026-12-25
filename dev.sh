@@ -341,7 +341,10 @@ check_claude() {
   else
     put claude-account todo "not signed in"
   fi
-  if ! has node; then return; fi
+  if ! has node; then
+    put claude-plugins wait "after Node.js is installed"
+    return
+  fi
   for server in $(servers_for claude); do
     (
       out=$(limit 45 claude mcp get "$server" 2>&1)
@@ -827,12 +830,16 @@ command_file() {
   esac
 }
 
+# shell_block <profile>
 shell_block() {
   local dir
   echo "$BLOCK_BEGIN"
-  # Tools this setup installed that a new terminal wouldn't find by itself.
+  # Tools this setup installed that a new terminal wouldn't find by itself. Once the
+  # profile has such a line, this terminal's PATH has the folder too, so keep the line.
   for dir in "$HOME/.local/bin" /opt/homebrew/opt/node@$NODE_MAJOR/bin /usr/local/opt/node@$NODE_MAJOR/bin; do
-    if [ -d "$dir" ] && case ":$ORIGINAL_PATH:" in *":$dir:"*) false ;; esac; then
+    if grep -qF "export PATH=\"$dir:" "$1"; then
+      echo "export PATH=\"$dir:\$PATH\""
+    elif [ -d "$dir" ] && case ":$ORIGINAL_PATH:" in *":$dir:"*) false ;; esac; then
       # An existing Node of another kind stays first only if it is new enough.
       case "$dir" in *node@*) [ "$(command -v node)" = "$dir/node" ] || continue ;; esac
       echo "export PATH=\"$dir:\$PATH\""
@@ -864,7 +871,7 @@ write_shell_block() {
     !skip { print }
     $0 == end { skip = 0 }
   ' "$file" >"$TMP/profile" || return 1
-  shell_block >>"$TMP/profile"
+  shell_block "$file" >>"$TMP/profile"
   # Write through the existing file, so a profile that is a symlink stays one.
   cat "$TMP/profile" >"$file"
 }
@@ -1202,6 +1209,8 @@ cmd_setup() {
       finish
       return
     fi
+    # Again, now that it can see which folders the new tools went to.
+    is command ok && install_command >/dev/null
     title "Checking again"
     run_all_checks
   elif [ -f web/.env.local ] && [ -f api/.env ]; then

@@ -502,7 +502,16 @@ class SetupTests(DevShTest):
         ])
         self.assertReady(code, out)
         self.assertIn("supabase.com/dashboard/project/", (self.state / "opened").read_text())
-        self.assertIn("function dev", (self.home / ".zshrc").read_text())
+        profile = (self.home / ".zshrc").read_text()
+        self.assertIn("function dev", profile)
+        self.assertIn(f'export PATH="{self.home}/.local/bin:$PATH"', profile)
+
+        # A new terminal has that folder on its PATH. Updating the block must keep it.
+        self.env["PATH"] += f":{self.home}/.local/bin"
+        (self.repo / "api/.venv/ok").unlink()
+        code, out = self.talk(["setup"], [(r"Go ahead\?", enter)])
+        self.assertReady(code, out)
+        self.assertEqual((self.home / ".zshrc").read_text(), profile)
 
         code, out = self.talk(["setup"], [])
         self.assertEqual(code, 0, out)
