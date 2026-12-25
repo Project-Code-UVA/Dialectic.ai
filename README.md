@@ -26,9 +26,9 @@ those accounts are upgraded, but sign in now so you're ready.
 
 ## The `dev` command
 
-Setup offers to add a `dev` command that works anywhere inside the repo. Open a new terminal
-afterward. On Windows it works in PowerShell, Command Prompt and Git Bash. Without it, use
-`./dev.sh` in place of `dev`.
+Setup offers to add a `dev` command that works anywhere inside the repo, starting in the
+terminal you ran setup in. On Windows it works in PowerShell, Command Prompt and Git Bash.
+Without it, use `./dev.sh` in place of `dev`.
 
 | Command               | What it does                                                         |
 | --------------------- | -------------------------------------------------------------------- |
@@ -66,8 +66,9 @@ Setup never asks for keys or prints them. It creates `web/.env.local` and `api/.
 you which values are blank and opens the page where you find them. Blank AI keys are only a
 warning until the team has them.
 
-To remove the command, delete the block marked `dialectic dev command` from your shell
-profile. On Windows, also delete `%LOCALAPPDATA%\Microsoft\WindowsApps\dev.cmd`.
+To remove the command, delete `~/.local/bin/dev` and the block marked `dialectic dev command`
+in your shell profile. On Windows, delete `dev` and `dev.cmd` in
+`%LOCALAPPDATA%\Microsoft\WindowsApps` and the block in `~/.bashrc`.
 
 Rules for humans and agents: `AGENTS.md`. Architecture and roadmap:
 `docs/architecture.md`. AI tooling: `docs/ai/README.md`.
