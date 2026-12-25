@@ -69,6 +69,7 @@ jobs:
           docker run --rm -v "$PWD:/repo" -w /repo -e DEV_TEST_BASH=/usr/local/bin/bash bash:3.2 bash -c '
             apk add --quiet --no-progress python3 git nodejs gawk procps zsh &&
             ln -s /usr/local/bin/bash /bin/bash &&
+            mkdir /node && mv /usr/bin/node /node/ && PATH="$PATH:/node" &&
             git config --global --add safe.directory /repo &&
             python3 scripts/test_dev_sh.py'
 

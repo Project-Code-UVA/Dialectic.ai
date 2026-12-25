@@ -111,6 +111,10 @@ add_path() {
   case ":$PATH:" in *":$1:"*) ;; *) PATH="$1:$PATH" ;; esac
 }
 
+# Started from PowerShell 7, Windows PowerShell inherits a module path it can't use and
+# loses basic commands such as Get-FileHash.
+windows_powershell() { env -u PSModulePath powershell.exe "$@"; }
+
 node_major() { node -v 2>/dev/null | sed -n 's/^v\([0-9]*\)\..*/\1/p'; }
 
 # Find tools that are installed but not on this shell's PATH yet, for example because
@@ -118,7 +122,7 @@ node_major() { node -v 2>/dev/null | sed -n 's/^v\([0-9]*\)\..*/\1/p'; }
 refresh_path() {
   if [ "$OS" = windows ]; then
     local registry
-    registry=$(powershell.exe -NoProfile -Command \
+    registry=$(windows_powershell -NoProfile -Command \
       "[Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine')" \
       2>/dev/null </dev/null | tr -d '\r')
     [ -n "$registry" ] && PATH="$PATH:$(cygpath -u -p "$registry" 2>/dev/null)"
@@ -246,7 +250,7 @@ check_uv() {
 
 check_web_deps() {
   if ! has npm; then
-    put web-deps wait "needs Node.js first"
+    put web-deps wait "needs npm, which comes with Node.js"
   elif [ ! -f web/node_modules/.package-lock.json ]; then
     put web-deps todo "not installed"
   elif web_deps_match; then
@@ -721,7 +725,7 @@ install_codex() {
 install_cursor() {
   if [ "$OS" = windows ]; then
     # shellcheck disable=SC2016
-    run powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \
+    run windows_powershell -NoProfile -ExecutionPolicy Bypass -Command \
       "irm 'https://cursor.com/install?win32=true' | iex"
   elif has brew; then
     run brew install --cask cursor-cli
@@ -730,11 +734,26 @@ install_cursor() {
   fi
 }
 
-# install <function suffix> <name>: one failed install never stops the others.
+# install <function suffix> <name>: one failed install never stops the others. Some
+# installers report success when they failed, so look for the tool itself.
 install() {
+  local code found=0
   title "Installing $2"
-  if "install_$1"; then good "$2 installed"; else bad "$2 didn't install. The messages above say why."; fi
+  "install_$1"
+  code=$?
   refresh_path
+  case "$1" in
+    node) [ "$(node_major || echo 0)" -ge "$NODE_MAJOR" ] 2>/dev/null && found=1 ;;
+    cursor) has "$(agent_bin cursor)" && found=1 ;;
+    *) has "$1" && found=1 ;;
+  esac
+  if [ "$found" = 1 ]; then
+    good "$2 installed"
+  elif [ "$code" = 0 ]; then
+    bad "$2 can't be found after installing. Check the messages above, or open a new terminal and run setup again."
+  else
+    bad "$2 didn't install. The messages above say why."
+  fi
 }
 
 fix_skills() {
@@ -1095,7 +1114,7 @@ cmd_status() {
 }
 
 cmd_setup() {
-  local agent plan="" logins=""
+  local agent plan=""
   title "Dialectic.ai developer setup"
   say "  This checks your computer, installs what's missing and signs you in."
   say "  It's safe to stop with Ctrl+C and run again."
@@ -1186,13 +1205,12 @@ cmd_setup() {
     run_checks project
   fi
 
-  is git todo && set_git_identity
-  if is env-web todo || is env-api todo; then fill_env_files; fi
-  is github todo && sign_in_github
-  logins=$(blockers | grep -E '^(claude|codex|cursor)-' | grep -v plugins)
-  if [ -n "$logins" ] && [ "$INTERACTIVE" = 0 ]; then
-    warn "Signing in needs a person at a terminal, so I skipped it."
-  elif [ -n "$logins" ]; then
+  if [ "$INTERACTIVE" = 0 ]; then
+    warn "Filling in .env files and signing in need a person at a terminal, so I skipped them."
+  else
+    is git todo && set_git_identity
+    if is env-web todo || is env-api todo; then fill_env_files; fi
+    is github todo && sign_in_github
     for agent in $AGENTS; do sign_in_agent "$agent"; done
   fi
 

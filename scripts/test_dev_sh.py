@@ -120,6 +120,23 @@ mkdir -p "$HOME/.local/bin" && cp "$HOME/shelf/$name" "$HOME/.local/bin/$name"
 }
 
 
+# dev.sh looks for Homebrew's Node 24 even when it isn't on PATH, so a real one would
+# show up on a machine that is meant to look empty.
+NODE_FOUND_ANYWAY = WINDOWS or any(
+    Path(p, "opt/node@24/bin/node").exists() for p in ("/opt/homebrew", "/usr/local"))
+
+# The rest doesn't depend on the system, and Windows is slow at starting processes.
+WINDOWS_TESTS = {
+    "CommandTests.test_help",
+    "CommandTests.test_check_passes_and_fails",
+    "CommandTests.test_start_stops_both_when_one_crashes",
+    "StatusTests.test_broken_skills_link",
+    "StatusTests.test_no_push_access",
+    "StatusTests.test_ready_machine",
+    "StatusTests.test_works_from_a_subfolder",
+}
+
+
 def slug(path):
     return re.sub(r"[^A-Za-z0-9]+", "-", str(path)).strip("-")
 
@@ -356,17 +373,17 @@ class StatusTests(DevShTest):
                               env=self.env, capture_output=True, text=True).stdout
         self.assertEqual(refs, "")
 
-    @unittest.skipIf(WINDOWS, "a Windows runner has its own Node on the registry PATH")
+    @unittest.skipIf(NODE_FOUND_ANYWAY, "this machine has a Node that dev.sh would find")
     def test_empty_machine(self):
         (self.bin / "node").unlink()
         self.have("brew")
         code, out = self.dev("status", "--agent", "claude")
         self.assertEqual(code, 1)
         self.assertRegex(out, r"✘ Node\.js +not installed")
-        self.assertRegex(out, r"· Web packages +needs Node\.js first")
+        self.assertRegex(out, r"· Web packages +needs npm")
         self.assertNotIn("command not found", out)
 
-    @unittest.skipIf(WINDOWS, "a Windows runner has its own Node on the registry PATH")
+    @unittest.skipIf(NODE_FOUND_ANYWAY, "this machine has a Node that dev.sh would find")
     def test_old_node(self):
         self.ready_machine("codex")
         self.write_fake(self.bin / "node", "echo v18.20.0\n")
@@ -438,7 +455,7 @@ class CommandTests(DevShTest):
         self.assertTrue((self.home / ".local/bin/codex").exists(), out)
         self.assertTrue((self.repo / "api/.venv/ok").exists(), out)
         self.assertIn("NEXT_PUBLIC_SUPABASE_URL=https://", (self.repo / "web/.env.local").read_text())
-        self.assertIn("so I skipped it", out)
+        self.assertIn("so I skipped them", out)
         self.assertEqual(self.committed_changes(), "")
 
     def committed_changes(self):
@@ -525,6 +542,18 @@ class SetupTests(DevShTest):
         self.assertFalse((self.home / ".local").exists())
         self.assertFalse((self.repo / "web/node_modules").exists())
         self.assertFalse((self.repo / "api/.env").exists())
+
+    def test_installer_that_fails_quietly(self):
+        self.ready_machine("codex")
+        (self.bin / "codex").unlink()
+        (self.home / "shelf/codex").unlink()
+        self.write_fake(self.bin / "brew", "exit 0\n")
+        code, out = self.talk(["setup", "--agent", "codex"], [
+            (r"Add a dev command", "n" + self.ENTER),
+            (r"Go ahead\?", self.ENTER),
+            (r"Codex can't be found after installing", ""),
+        ])
+        self.assertEqual(code, 1, out)
 
     def test_one_failed_install_does_not_stop_the_rest(self):
         self.have("brew", "npm", "gh", "open")
@@ -648,6 +677,8 @@ if __name__ == "__main__":
     names = [test.id().removeprefix("__main__.") for suite in
              unittest.defaultTestLoader.loadTestsFromModule(sys.modules["__main__"])
              for test in suite]
+    if WINDOWS:
+        names = [name for name in names if name in WINDOWS_TESTS]
     sys.stdout.reconfigure(encoding="utf-8")
     failed = 0
     with ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
