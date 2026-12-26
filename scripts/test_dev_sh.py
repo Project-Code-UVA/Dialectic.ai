@@ -1267,8 +1267,8 @@ class ShellCommandTests(DevShTest):
     ADD = (r"Add a dev command", "\r")
     EXIT = (r"Reloading your shell", "exit\r")
 
-    def add_command(self):
-        return self.talk(["setup", "--agent", "codex"], [self.ADD, self.EXIT])
+    def add_command(self, *steps):
+        return self.talk(["setup", "--agent", "codex"], [self.ADD, *steps, self.EXIT])
 
     def test_profile_keeps_everything_else(self):
         self.ready_machine("codex")
@@ -1328,7 +1328,9 @@ class ShellCommandTests(DevShTest):
         (self.bin / "brew").rename(brew / "bin/brew")
         (self.bin / "codex").rename(brew / "bin/codex")
         (self.bin / "node").rename(brew / "opt/node@24/bin/node")
-        code, out = self.add_command()
+        # On Linux there is no stand-in Open Design app, so setup asks for it.
+        steps = [] if HAS_OPEN_DESIGN else [(r"open the download page", "s\r")]
+        code, out = self.add_command(*steps)
         self.assertEqual(code, 0, out)
         path = f'. "{self.home}/.zshrc"; command -v node; command -v codex'
         found = subprocess.run(["bash", "-c", path], env=self.env, capture_output=True, text=True, timeout=30)
@@ -1337,7 +1339,7 @@ class ShellCommandTests(DevShTest):
         # Homebrew sometimes links that Node itself. Then one folder is enough.
         (brew / "opt/node@24/bin/node").rename(brew / "bin/node")
         (self.home / ".zshrc").unlink()
-        self.add_command()
+        self.add_command(*steps)
         self.assertNotIn("node@24", (self.home / ".zshrc").read_text())
 
     def test_command_runs_from_anywhere_in_the_repo(self):

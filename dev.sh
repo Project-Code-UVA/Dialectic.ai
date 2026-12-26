@@ -2023,7 +2023,7 @@ cmd_setup() {
     if is env-web todo || is env-api todo; then fill_env_files; fi
     is github todo && sign_in_github
     if has_agent codex && has codex && has node; then offer_to_remove_extra_plugins; fi
-    is open-design todo && get_open_design
+    [ "$OS" != linux ] && is open-design todo && get_open_design
     for agent in $AGENTS; do sign_in_agent "$agent"; done
   fi
 
