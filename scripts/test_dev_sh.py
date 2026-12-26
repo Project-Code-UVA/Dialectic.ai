@@ -965,6 +965,17 @@ class UpdateTests(DevShTest):
 
 
 class CommandTests(DevShTest):
+    def test_a_finished_command_never_waits_for_its_time_limit(self):
+        """It used to, about once in 1,000 calls. The setup check then hung for a minute."""
+        limit = re.search(r"^limit\(\) \{.*?^\}\n", (ROOT / "dev.sh").read_text(encoding="utf-8"), re.M | re.S)[0]
+        calls = limit + """
+            for i in $(seq 800); do
+              start=$SECONDS; limit 25 true
+              [ $((SECONDS - start)) -lt 20 ] || { echo "call $i hung"; exit 1; }
+            done"""
+        loops = [subprocess.Popen([BASH, "-c", calls], stdout=subprocess.PIPE, text=True) for _ in range(4)]
+        self.assertEqual([loop.communicate()[0] for loop in loops], [""] * 4)
+
     def test_help(self):
         for args in ([], ["help"], ["--help"]):
             code, out = self.dev(*args)
