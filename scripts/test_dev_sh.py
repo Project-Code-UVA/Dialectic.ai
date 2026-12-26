@@ -34,6 +34,8 @@ BASH = os.environ.get("DEV_TEST_BASH") or (
 )
 SERVERS = ["playwright", "vercel", "supabase", "render"]
 LOGINS = ["vercel", "supabase", "render"]
+MAC = sys.platform == "darwin"
+HAS_OPEN_DESIGN = MAC or WINDOWS  # there is no Linux version of the app
 CODEX_PSTACK = "1.0.2"
 # The tools in the tests' copy of the repo. They match the fakes below, not the real repo, so
 # adding a tool to the project never breaks these tests. SharedToolTests reads the real files.
@@ -72,6 +74,13 @@ case "$*" in
     if [ -f "$S/claude-plugin" ]; then echo "[{\"id\":\"pstack@cursor-plugins\",\"scope\":\"user\",\"enabled\":true,\"version\":\"$(cat "$S/claude-plugin")\"}]"; else echo "[]"; fi ;;
   "plugin marketplace add "*) touch "$S/claude-market" ;;
   "plugin install "*) [ -f "$S/claude-market" ] && echo 1.0.0 >"$S/claude-plugin" ;;
+  "mcp remove --scope "*" open-design") ;;
+  "mcp add --scope user open-design -e ELECTRON_RUN_AS_NODE=1 -- "*)
+    node -e '
+      const [file, command, launcher] = process.argv.slice(1);
+      const server = { command, args: [launcher], env: { ELECTRON_RUN_AS_NODE: "1" } };
+      require("fs").writeFileSync(file, JSON.stringify({ mcpServers: { "open-design": server } }));
+    ' "$HOME/.claude.json" "$9" "${10}" ;;
   "") touch "$S/claude-trust"; echo "fake claude opened" ;;
   *) echo "unexpected: claude $*" >&2; exit 64 ;;
 esac
@@ -88,7 +97,15 @@ case "$*" in
       a=not_logged_in; [ -f "$S/codex-$n" ] && a=o_auth
       out="$out,{\"name\":\"$n\",\"enabled\":true,\"auth_status\":\"$a\"}"
     done
+    [ -f "$S/codex-open-design" ] && out="$out,$(cat "$S/codex-open-design")"
     echo "[$out]" ;;
+  "mcp remove open-design") rm -f "$S/codex-open-design" ;;
+  "mcp add open-design --env ELECTRON_RUN_AS_NODE=1 -- "*)
+    node -e '
+      const [command, launcher] = process.argv.slice(1);
+      const transport = { type: "stdio", command, args: [launcher], env: { ELECTRON_RUN_AS_NODE: "1" } };
+      console.log(JSON.stringify({ name: "open-design", enabled: true, transport, auth_status: "unsupported" }));
+    ' "$7" "$8" >"$S/codex-open-design" ;;
   "mcp login "*) touch "$S/codex-$3" ;;
   # The real one can wait minutes for OpenAI's servers, so dev.sh must not call it.
   "plugin list"*) exit 64 ;;
@@ -113,6 +130,7 @@ case "$*" in
   status) if [ -f "$S/cursor-account" ]; then echo "✓ Logged in as someone"; else echo "Not logged in"; fi ;;
   login) touch "$S/cursor-account" ;;
   "mcp list")
+    [ -f "$S/cursor-path" ] && echo "$PATH" >"$S/cursor-path"
     for n in playwright vercel supabase render; do
       if [ ! -f "$S/cursor-ok-$n" ]; then echo "$n: not loaded (needs approval)"
       elif [ "$n" != playwright ] && [ ! -f "$S/cursor-$n" ]; then echo "$n: requires_authentication"
@@ -180,9 +198,26 @@ case "$url" in
   *) echo "unexpected: curl $*" >&2; exit 22 ;;
 esac
 """,
-    "open": 'echo "$*" >>"$S/opened"\n',
+    "open": """
+[ "$*" = "-a Open Design" ] && [ ! -d "$HOME/Applications/Open Design.app" ] && exit 1
+echo "$*" >>"$S/opened"
+""",
     "xdg-open": 'echo "$*" >>"$S/opened"\n',
 }
+
+# The parts of the Open Design app that dev.sh touches.
+FAKE_SIDECAR = """
+import path from "node:path";
+export const resolveSidecarClientEndpoint = (stamp) => path.join(import.meta.dirname, Object.values(stamp).join("-"));
+"""
+FAKE_DAEMON = """
+import readline from "node:readline";
+if (process.argv[2] !== "mcp" || !process.env.OD_DATA_DIR || !process.env.OD_MCP_DISCOVERY) process.exit(1);
+for await (const line of readline.createInterface({ input: process.stdin })) {
+  const { id } = JSON.parse(line);
+  console.log(JSON.stringify({ jsonrpc: "2.0", id, result: { serverInfo: { name: "open-design" }, from: import.meta.filename } }));
+}
+"""
 
 
 # The rest doesn't depend on the system, and Windows is slow at starting processes.
@@ -190,6 +225,10 @@ WINDOWS_TESTS = {
     "CommandTests.test_help",
     "CommandTests.test_check_passes_and_fails",
     "CommandTests.test_start_stops_both_when_one_crashes",
+    "OpenDesignTests.test_agents_get_the_newest_version_after_an_update",
+    "OpenDesignTests.test_setup_replaces_old_connections",
+    "OpenDesignTests.test_status_does_not_open_the_app",
+    "OpenDesignTests.test_status_finds_a_wrong_connection",
     "SharedToolTests.test_finds_added_tools",
     "SharedToolTests.test_finds_the_tools_in_this_repo",
     "SharedToolTests.test_names_the_keys_a_server_needs",
@@ -322,6 +361,9 @@ class DevShTest(unittest.TestCase):
         if "cursor" in agents:
             self.cursor_app()
             self.cursor_plugins()
+        if HAS_OPEN_DESIGN:
+            self.open_design()
+            self.open_design_connections()
 
     def codex_plugin(self, version, hook=True, extra=False):
         """What Codex keeps on disk about its plugins."""
@@ -356,6 +398,72 @@ class DevShTest(unittest.TestCase):
                 status.write_text("The MCP server needs authentication.")
             elif status.exists():
                 status.unlink()
+
+    def open_design(self, version="1.0.0"):
+        """Install the Open Design app and open it once."""
+        if MAC:
+            app = self.home / "Applications/Open Design.app"
+            self.open_design_files(app / "Contents/Resources/app", version)
+            self.open_design_program(app / "Contents/MacOS/Open Design")
+        else:
+            app = self.home / "AppData/Programs/Open Design/Open Design.exe"
+            self.open_design_files(app.parent / "resources/app", version)
+            self.open_design_program(app)
+        self.open_design_space().mkdir(parents=True, exist_ok=True)
+        (self.open_design_space() / "install.json").write_text(json.dumps({"launchPath": str(app)}))
+        self.open_design_active(version)
+
+    def open_design_space(self):
+        data = "Library/Application Support" if MAC else "AppData/Roaming"
+        name = "release-stable" if MAC else "release-stable-win"
+        return self.home / data / "Open Design/launcher/channels/stable/namespaces" / name
+
+    def open_design_active(self, version):
+        (self.open_design_space() / "runtime.json").write_text(json.dumps({"active": {"version": version}}))
+
+    def open_design_files(self, app, version):
+        for name, text in (("package.json", json.dumps({"version": version})),
+                           ("prebundled/daemon/daemon-cli.mjs", FAKE_DAEMON),
+                           ("node_modules/@open-design/sidecar/dist/index.mjs", FAKE_SIDECAR)):
+            (app / name).parent.mkdir(parents=True, exist_ok=True)
+            (app / name).write_text(text)
+
+    def open_design_program(self, path):
+        """The app can run scripts as Node.js does, so Node.js stands in for it."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        node = Path(os.path.realpath(shutil.which("node")))
+        if WINDOWS:
+            shutil.copy2(node, path)
+        else:
+            self.write_fake(path, f'[ "$ELECTRON_RUN_AS_NODE" = 1 ] || exit 1\nexec "{node}" "$@"\n')
+
+    def open_design_update(self, version):
+        """What the app does when it updates itself: a new folder, and the old one goes."""
+        shutil.rmtree(self.open_design_space() / "versions", ignore_errors=True)
+        folder = self.open_design_space() / "versions" / version
+        program = "payload/Open Design.app/Contents/MacOS/Open Design" if MAC else "payload/Open Design.exe"
+        files = "payload/Open Design.app/Contents/Resources/app" if MAC else "payload/resources/app"
+        self.open_design_files(folder / files, version)
+        self.open_design_program(folder / program)
+        (folder / "manifest.json").write_text(json.dumps({"entry": {"executable": program}}))
+        self.open_design_active(version)
+
+    def open_design_connections(self, command=None, args=None):
+        """Connect every agent as setup does, or to the given program."""
+        launcher = self.home / ".local/share/dialectic/open-design.mjs"
+        launcher.parent.mkdir(parents=True, exist_ok=True)
+        script = (ROOT / "dev.sh").read_text(encoding="utf-8")
+        launcher.write_text(re.search(r"^open_design_launcher.*?<<'EOF'\n(.*?)^EOF$", script, re.M | re.S)[1],
+                            encoding="utf-8", newline="\n")
+        app = "Applications/Open Design.app/Contents/MacOS/Open Design" if MAC else "AppData/Programs/Open Design/Open Design.exe"
+        server = {"command": command or str(self.home / app), "args": args or [str(launcher)],
+                  "env": {"ELECTRON_RUN_AS_NODE": "1"}}
+        servers = json.dumps({"mcpServers": {"mine": {"url": "https://example.com"}, "open-design": server}})
+        (self.home / ".claude.json").write_text(servers)
+        (self.home / ".cursor").mkdir(exist_ok=True)
+        (self.home / ".cursor/mcp.json").write_text(servers)
+        (self.state / "codex-open-design").write_text(json.dumps(
+            {"name": "open-design", "enabled": True, "transport": {"type": "stdio", **server}}))
 
     # -- running dev.sh ----------------------------------------------------
 
@@ -627,6 +735,109 @@ class SharedToolTests(DevShTest):
         self.assertEqual([*bump.bump_mcp_servers()], [])
 
 
+@unittest.skipUnless(HAS_OPEN_DESIGN, "Open Design has no Linux version")
+class OpenDesignTests(DevShTest):
+    AGENTS = ("claude", "codex", "cursor")
+
+    def servers(self):
+        """The Open Design entry each agent has now."""
+        read = lambda path: json.loads((self.home / path).read_text())
+        return {"claude": read(".claude.json")["mcpServers"]["open-design"],
+                "codex": read("state/codex-open-design")["transport"],
+                "cursor": read(".cursor/mcp.json")["mcpServers"]["open-design"]}
+
+    def start(self, server):
+        """Start a server as an agent would, and say which file answered."""
+        hello = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize"}) + "\n"
+        done = subprocess.run([server["command"], *server["args"]], env={**self.env, **server["env"]},
+                              input=hello, capture_output=True, text=True, timeout=30)
+        return json.loads(done.stdout)["result"]["from"]
+
+    def test_agents_get_the_newest_version_after_an_update(self):
+        self.ready_machine(*self.AGENTS)
+        before = self.servers()
+        self.assertNotIn("versions", self.start(before["claude"]))
+        for version in ("2.0.0", "3.0.0"):
+            self.open_design_update(version)
+            for agent, server in self.servers().items():
+                with self.subTest(agent=agent, version=version):
+                    self.assertIn(version, self.start(server))
+            code, out = self.dev("status", "--agent", ",".join(self.AGENTS))
+            self.assertEqual(code, 0, out)
+            self.assertRegex(out, rf"✔ Open Design app +ready, version {version}")
+        self.assertEqual(self.servers(), before)
+        # An update that is missing or half deleted: the installed app still works.
+        shutil.rmtree(self.open_design_space() / "versions/3.0.0/payload")
+        self.assertNotIn("versions", self.start(before["claude"]))
+
+    def test_status_finds_a_wrong_connection(self):
+        self.ready_machine(*self.AGENTS)
+        status = lambda: self.dev("status", "--agent", ",".join(self.AGENTS))
+        self.open_design_connections(command=str(self.home / "versions/0.9.0/Open Design"), args=["cli.mjs", "mcp"])
+        code, out = status()
+        self.assertEqual(code, 1)
+        self.assertEqual(len(re.findall(r"✘ Open Design server +an old connection", out)), 3, out)
+
+        for path in (".claude.json", ".cursor/mcp.json", "state/codex-open-design"):
+            (self.home / path).unlink()
+        _, out = status()
+        self.assertEqual(len(re.findall(r"✘ Open Design server +not connected", out)), 3, out)
+
+        self.open_design_connections()
+        (self.home / ".local/share/dialectic/open-design.mjs").write_text("// an earlier launcher")
+        _, out = status()
+        self.assertEqual(len(re.findall(r"✘ Open Design server +an old connection", out)), 3, out)
+
+        shutil.rmtree(self.open_design_space())
+        _, out = status()
+        self.assertRegex(out, r"✘ Open Design app +not installed, or never opened")
+        self.assertEqual(len(re.findall(r"· Open Design server +after the Open Design app", out)), 3, out)
+
+    def test_status_does_not_open_the_app(self):
+        """Listing Cursor's servers starts them, and it gives them only a few variables."""
+        self.ready_machine("cursor")
+        (self.state / "cursor-path").touch()
+        self.dev("status", "--agent", "cursor")
+        server = self.servers()["cursor"]
+        path = os.pathsep.join([self.env["PATH"], "/dialectic-dev-status"])
+        done = subprocess.run([server["command"], *server["args"]], input="", capture_output=True, text=True,
+                              env={**self.env, **server["env"], "PATH": path}, timeout=30)
+        self.assertEqual((done.returncode, done.stdout), (1, ""))
+        self.assertIn("dialectic-dev-status", (self.state / "cursor-path").read_text())
+
+    def test_folder_only_connection_counts_as_old(self):
+        self.ready_machine("claude")
+        path = self.home / ".claude.json"
+        config = json.loads(path.read_text())
+        config["projects"] = {str(self.repo): {"mcpServers": {"open-design": {"command": "old"}}}}
+        path.write_text(json.dumps(config))
+        _, out = self.dev("status", "--agent", "claude")
+        self.assertRegex(out, r"✘ Open Design server +an old connection")
+
+    def test_setup_replaces_old_connections(self):
+        self.ready_machine(*self.AGENTS)
+        right = self.servers()
+        self.open_design_connections(command="gone", args=["cli.mjs", "mcp"])
+        code, out = self.dev("setup", "--agent", ",".join(self.AGENTS), "--yes")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Open Design answered (version 1.0.0)", out)
+        for agent, server in self.servers().items():
+            with self.subTest(agent):
+                self.assertIn("1.0.0", self.dev("status", "--agent", agent)[1])
+                self.assertEqual(os.path.normcase(server["command"]), os.path.normcase(right[agent]["command"]))
+                self.assertTrue(self.start(server))
+        self.assertIn("mine", json.loads((self.home / ".cursor/mcp.json").read_text())["mcpServers"])
+
+    def test_unreadable_cursor_file_is_left_alone(self):
+        self.ready_machine("cursor")
+        path = self.home / ".cursor/mcp.json"
+        path.write_text('{ "mcpServers": { // my notes\n } }')
+        code, out = self.dev("setup", "--agent", "cursor", "--yes")
+        self.assertEqual(code, 1, out)
+        self.assertIn("Cursor couldn't be connected", out)
+        self.assertIn("// my notes", path.read_text())
+
+
 class UpdateTests(DevShTest):
     def tracked_changes(self):
         return subprocess.run(["git", "status", "--porcelain"], cwd=self.repo, env=self.env,
@@ -825,6 +1036,26 @@ class SetupTests(DevShTest):
         api.write_text(api.read_text().replace("DATABASE_URL=", "DATABASE_URL=postgres://x"))
         return self.ENTER
 
+    def get_open_design(self):
+        if not HAS_OPEN_DESIGN:
+            return []
+        return [(r"open the download page", self.ENTER),
+                (r"once you've done that", lambda: self.open_design() or self.ENTER),
+                (r"Open Design answered", "")]
+
+    def test_open_design_app_that_was_never_opened(self):
+        if not HAS_OPEN_DESIGN:
+            self.skipTest("Open Design has no Linux version")
+        self.ready_machine("codex")
+        shutil.rmtree(self.open_design_space())
+        code, out = self.talk(["setup", "--agent", "codex"], [
+            (r"Add a dev command", "n" + self.ENTER),
+            (r"You have the app, so I opened it", ""),
+            *self.get_open_design()[1:],
+        ])
+        self.assertReady(code, out)
+        self.assertIn("-a Open Design", (self.state / "opened").read_text())
+
     def test_new_teammate_with_claude(self):
         """Nothing installed at all, down to Node, and nothing signed in."""
         (self.bin / "node").unlink()
@@ -845,6 +1076,7 @@ class SetupTests(DevShTest):
             (r"Press Enter to open the files", enter),
             (r"once you've saved", self.paste_supabase_values),
             (r"Press Enter to sign in to GitHub", enter),
+            *self.get_open_design(),
             (r"sign in to your Claude Code account", enter),
             (r"Press Enter to open Claude Code", enter),
             (r"open the Vercel sign-in for Claude Code", enter),
@@ -929,6 +1161,7 @@ class SetupTests(DevShTest):
             (r"Go ahead\?", self.ENTER),
             (r"Codex didn't install", ""),
             (r"API packages installed", ""),
+            *([(r"open the download page", "s" + self.ENTER)] if HAS_OPEN_DESIGN else []),
             (r"Still to do", ""),
         ])
         self.assertEqual(code, 1, out)
@@ -1034,8 +1267,8 @@ class ShellCommandTests(DevShTest):
     ADD = (r"Add a dev command", "\r")
     EXIT = (r"Reloading your shell", "exit\r")
 
-    def add_command(self):
-        return self.talk(["setup", "--agent", "codex"], [self.ADD, self.EXIT])
+    def add_command(self, *steps):
+        return self.talk(["setup", "--agent", "codex"], [self.ADD, *steps, self.EXIT])
 
     def test_profile_keeps_everything_else(self):
         self.ready_machine("codex")
@@ -1095,7 +1328,9 @@ class ShellCommandTests(DevShTest):
         (self.bin / "brew").rename(brew / "bin/brew")
         (self.bin / "codex").rename(brew / "bin/codex")
         (self.bin / "node").rename(brew / "opt/node@24/bin/node")
-        code, out = self.add_command()
+        # On Linux there is no stand-in Open Design app, so setup asks for it.
+        steps = [] if HAS_OPEN_DESIGN else [(r"open the download page", "s\r")]
+        code, out = self.add_command(*steps)
         self.assertEqual(code, 0, out)
         path = f'. "{self.home}/.zshrc"; command -v node; command -v codex'
         found = subprocess.run(["bash", "-c", path], env=self.env, capture_output=True, text=True, timeout=30)
@@ -1104,7 +1339,7 @@ class ShellCommandTests(DevShTest):
         # Homebrew sometimes links that Node itself. Then one folder is enough.
         (brew / "opt/node@24/bin/node").rename(brew / "bin/node")
         (self.home / ".zshrc").unlink()
-        self.add_command()
+        self.add_command(*steps)
         self.assertNotIn("node@24", (self.home / ".zshrc").read_text())
 
     def test_command_runs_from_anywhere_in_the_repo(self):
