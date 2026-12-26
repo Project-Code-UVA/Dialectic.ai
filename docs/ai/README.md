@@ -276,7 +276,8 @@ permissions.
 - `dev-script`, `dev-script-windows`: test `dev.sh` with fake tools and accounts, on the
   bash version macOS ships and on Windows.
 - `web`, `api`, `db`: lint, typecheck, format, tests and build for each part of the app;
-  `db` applies all migrations to a throwaway Supabase.
+  `db` applies all migrations to a throwaway Supabase, and checks row-level security and
+  the order of new migrations.
 - `ci-passed`: succeeds only if every job above succeeded. The "Main PR Ruleset" requires
   only this check, so a new job is enforced as soon as it is added to `needs`.
 
