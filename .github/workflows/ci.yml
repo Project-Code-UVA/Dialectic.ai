@@ -136,7 +136,25 @@ jobs:
   db:
     runs-on: ubuntu-latest
     steps:
+      # GitHub tests a PR as if it were already merged, so the commit before is `main`.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      # Supabase refuses to deploy a migration that is older than one it already applied.
+      - name: New migrations are newer than the ones on main
+        run: |
+          migrations() { git ls-tree --name-only "$1" supabase/migrations/ | grep '\.sql$' | sort; }
+          timestamp() { basename "$1" | cut -d_ -f1; }
+          newest=$(migrations HEAD^1 | tail -1)
+          echo "Newest on main: $newest"
+          for file in $(comm -13 <(migrations HEAD^1) <(migrations HEAD)); do
+            echo "New: $file"
+            if [[ ! $(timestamp "$file") > $(timestamp "$newest") ]]; then
+              echo "::error file=$file::Older than $newest, which is already on main. Fix: git mv $file supabase/migrations/$(date -u +%Y%m%d%H%M%S)_${file#*_}"
+              failed=1
+            fi
+          done
+          exit "${failed:-0}"
       - id: supabase
         run: echo "version=$(cat supabase/.cli-version)" >> "$GITHUB_OUTPUT"
       - uses: supabase/setup-cli@v3
@@ -147,6 +165,8 @@ jobs:
       # Only our schemas (comma separated). Without this it also checks Supabase's own
       # functions, and a new Supabase release with a mistake in one fails our CI.
       - run: supabase db lint --schema public --fail-on error
+      - name: Every table has row-level security on and no policies
+        run: psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f scripts/check-rls.sql
 
   ci-passed:
     if: always()
