@@ -9,7 +9,7 @@
         "--",
         "npx",
         "-y",
-        "@playwright/mcp@0.0.86"
+        "@playwright/mcp@0.0.88"
       ]
     },
     "vercel": {

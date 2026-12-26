@@ -7,7 +7,7 @@
 
 [mcp_servers.playwright]
 command = "node"
-args = ["-e", "const{spawn}=require('child_process');const c=spawn(process.argv[1],process.argv.slice(2),{stdio:'inherit',shell:process.platform==='win32'});c.on('error',e=>{console.error(e.message);process.exit(1)});c.on('exit',code=>process.exit(code===null?1:code));for(const s of['SIGINT','SIGTERM'])process.on(s,()=>c.kill());", "--", "npx", "-y", "@playwright/mcp@0.0.86"]
+args = ["-e", "const{spawn}=require('child_process');const c=spawn(process.argv[1],process.argv.slice(2),{stdio:'inherit',shell:process.platform==='win32'});c.on('error',e=>{console.error(e.message);process.exit(1)});c.on('exit',code=>process.exit(code===null?1:code));for(const s of['SIGINT','SIGTERM'])process.on(s,()=>c.kill());", "--", "npx", "-y", "@playwright/mcp@0.0.88"]
 
 [mcp_servers.vercel]
 url = "https://mcp.vercel.com"
