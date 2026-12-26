@@ -152,9 +152,8 @@ Five of Render's skills (`render-blueprints`, `render-debug`, `render-env-vars`,
 `render-monitor`, `render-web-services`) are installed from `render-oss/skills` and
 tracked in `skills-lock.json`.
 
-**Open Design is intentionally not in this repo.** Codex users add the Open Design plugin
-themselves through ChatGPT; everyone else uses the Open Design desktop app. Nothing to
-configure here.
+**Open Design isn't in the shared server list** because its paths are different on every
+computer. `dev setup` connects it instead: see "Open Design" below.
 
 First-use steps per person:
 
@@ -211,6 +210,39 @@ Its instructions are rewritten for Codex's own tools and models.
   new release, read its changes, edit `ref`, and have everyone run `./dev.sh setup`.
 - **Two copies.** If you already had another pstack in Codex, its skills show up twice.
   Setup offers to remove it.
+
+## Open Design
+
+Our designs live in the [Open Design](https://open-design.ai/download/) desktop app (Mac and
+Windows). `dev setup` helps you install it and connects Claude Code, Codex and Cursor to it, so
+your agent can read the team's designs and make new ones. `dev status` shows whether the app
+and each connection work, and `dev setup` repairs what doesn't.
+
+**First use:** sign in to the app with the email address you were invited with, then pick the
+team's workspace. Your agent sees the workspace that is selected in the app. After switching
+workspaces, restart your agent.
+
+| To...                      | Do this                                                                                     |
+| -------------------------- | ------------------------------------------------------------------------------------------- |
+| See the team's designs     | Open the project in the app, or ask your agent: "list the Open Design projects"             |
+| Build from a design        | Ask your agent: "use Open Design to read <project>, then build the <screen> screen"         |
+| Suggest a change           | Comment on the design in the app. Agents can't comment                                      |
+| Make your own design       | Create a project in the app, or ask your agent to create one in Open Design                 |
+| Let the team see your work | In the app, set the project's visibility to workspace members                               |
+
+Only the person who created a project can edit it, and that includes their agent. Everyone else
+in the workspace can view and comment.
+
+**How the connection survives updates.** Every Open Design update moves the app's files to a new
+folder, which breaks the settings the app itself suggests. So setup writes a small launcher to
+`~/.local/share/dialectic/open-design.mjs` and points each agent at that. The launcher finds the
+newest version each time an agent starts, and opens the app in the background if it's closed.
+Nothing needs updating by hand. The launcher's code is in `dev.sh`.
+
+- Don't use the app's own "connect" button or snippet for these three agents: it replaces the
+  launcher with a path that breaks later. If that happens, `dev status` says so.
+- Codex users don't need the "OpenDesign" plugin from ChatGPT. It is a separate tool that
+  builds its own app and can't open the team's designs.
 
 ## Updating shared versions
 

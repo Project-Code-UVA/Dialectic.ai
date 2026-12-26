@@ -20,9 +20,9 @@ have, shows one list of what it will install, then opens each sign-in page in yo
 Tools you already have are not reinstalled. You can stop with Ctrl+C and run it again: it
 only does what's left, and says so if you're already set up.
 
-You need to be in the GitHub repo and the Supabase org first, and you'll need the database
-password: ask Hani for all three. `vercel` and `render` show our project only to Hani until
-those accounts are upgraded, but sign in now so you're ready.
+You need to be in the GitHub repo, the Supabase org and the Open Design workspace first, and
+you'll need the database password: ask Hani for all four. `vercel` and `render` show our
+project only to Hani until those accounts are upgraded, but sign in now so you're ready.
 
 ## The `dev` command
 
@@ -61,6 +61,14 @@ it will change and asks first. It only changes your computer, never a file the t
 Shared versions change through two weekly PRs: Dependabot's for packages and GitHub Actions,
 and "Weekly tool updates" for skills, pinned MCP servers, Codex plugins and the
 Supabase CLI. Details: `docs/ai/README.md`.
+
+### Open Design
+
+Our designs are in the Open Design desktop app. Setup helps you install it and connects your
+coding agents to it, and that connection keeps working when the app updates. How to view,
+comment on and create designs: "Open Design" in `docs/ai/README.md`.
+
+### Keys
 
 Setup never asks for keys or prints them. It creates `web/.env.local` and `api/.env`, tells
 you which values are blank and opens the page where you find them. Blank AI keys are only a

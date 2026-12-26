@@ -507,7 +507,10 @@ check_cursor() {
       *) put cursor-account todo "couldn't tell whether you're signed in" ;;
     esac
     if has node; then
-      limit 60 "$(agent_bin cursor)" mcp list 2>/dev/null | tr -d '\r' >"$TMP/cursor-servers"
+      # This starts every server. PATH is the only variable of ours that Cursor passes on, so
+      # the marker in it tells the Open Design launcher not to open the app.
+      PATH="$PATH:/dialectic-dev-status" limit 60 "$(agent_bin cursor)" mcp list 2>/dev/null |
+        tr -d '\r' >"$TMP/cursor-servers"
       for server in $(servers_for cursor); do
         line=$(sed -n "s/^$server: *//p" "$TMP/cursor-servers" | head -1)
         case "$line" in
@@ -533,6 +536,317 @@ check_cursor() {
     put cursor-editor todo "not connected in the app:$missing"
   else
     put cursor-editor ok "servers connected in the app"
+  fi
+}
+
+# ---------------------------------------------------------------- Open Design
+#
+# The team's designs live in the Open Design desktop app, which has an MCP server. Its files
+# move with every update, so agents are given the launcher below instead of a path into the
+# app. It can't be a shared server in .ai/mcp.servers.json: the paths differ per computer.
+# There is no Linux version of the app, so all of this is skipped there.
+
+open_design_launcher() {
+  cat <<'EOF'
+// dialectic open design: written by dev.sh, so change it there.
+//
+// Starts Open Design's MCP server for a coding agent. Each update puts the app in a new
+// folder, so this looks up the newest one every time instead of remembering a path.
+//   --check          say which version an agent would get, and test it if the app is open
+//   --check --start  test it even if that means starting the app in the background
+//   --runner         print the program that agents use to run this file
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const mac = process.platform === "darwin";
+const checking = process.argv.includes("--check");
+const fail = (message) => {
+  (checking ? console.log : console.error)(message);
+  process.exit(1);
+};
+const read = (...parts) => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(...parts), "utf8"));
+  } catch {
+    return null;
+  }
+};
+
+const data = mac
+  ? path.join(os.homedir(), "Library/Application Support/Open Design")
+  : path.join(process.env.APPDATA ?? path.join(os.homedir(), "AppData/Roaming"), "Open Design");
+const spaces = path.join(data, "launcher/channels/stable/namespaces");
+const [space] = (fs.existsSync(spaces) ? fs.readdirSync(spaces) : [])
+  .map((name) => ({ name, dir: path.join(spaces, name), install: read(spaces, name, "install.json") }))
+  .filter((s) => s.install)
+  .sort((a, b) => (b.install.updatedAt ?? "").localeCompare(a.install.updatedAt ?? ""));
+if (!space) fail("not installed, or never opened");
+
+// The active update, then the one before it, then the app as it was first installed.
+const installed = space.install.launchPath;
+const { active, lastSuccessful } = read(space.dir, "runtime.json") ?? {};
+const programs = [active, lastSuccessful].filter(Boolean).map(({ version }) => {
+  const dir = path.join(space.dir, "versions", version);
+  const program = read(dir, "manifest.json")?.entry?.executable;
+  return program && path.join(dir, program);
+});
+programs.push(mac ? path.join(installed, "Contents/MacOS", path.basename(installed, ".app")) : installed);
+
+const parts = (program) => {
+  const contents = path.resolve(path.dirname(program), mac ? ".." : ".");
+  const app = path.join(contents, mac ? "Resources/app" : "resources/app");
+  const name = `${path.basename(program)} Helper`;
+  const helper = path.join(contents, `Frameworks/${name}.app/Contents/MacOS/${name}`);
+  return {
+    run: mac && fs.existsSync(helper) ? helper : program,
+    cli: path.join(app, "prebundled/daemon/daemon-cli.mjs"),
+    sidecar: path.join(app, "node_modules/@open-design/sidecar/dist/index.mjs"),
+    version: read(app, "package.json")?.version,
+  };
+};
+const found = programs.filter(Boolean).map(parts)
+  .find(({ run, cli, sidecar }) => [run, cli, sidecar].every((file) => fs.existsSync(file)));
+if (!found) fail("missing or incomplete; install the app again");
+if (process.argv.includes("--runner")) {
+  // The installed app stays in one place, unlike its updates.
+  const { run } = parts(programs.at(-1));
+  if (!fs.existsSync(run)) fail("missing; install the app again");
+  console.log(run);
+  process.exit(0);
+}
+
+// Agents can start this with a different temporary folder from the one the app uses.
+if (mac) process.env.TMPDIR = execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8" }).trim();
+const { resolveSidecarClientEndpoint } = await import(pathToFileURL(found.sidecar).href);
+const endpoints = (app) => ["runtime", "headless"].map((mode) =>
+  resolveSidecarClientEndpoint({ channel: "stable", namespace: space.name, source: "packaged", mode, app }));
+const daemon = endpoints("daemon");
+// Lets the agent start the app in the background, without a window, when it isn't open.
+const open = [...(mac ? ["-g", "-j", installed, "--args"] : []), "--headless", "--od-mcp-managed"];
+const env = {
+  ...process.env,
+  ELECTRON_RUN_AS_NODE: "1",
+  OD_DATA_DIR: path.join(data, "namespaces", space.name, "data"),
+  OD_MCP_BOOTSTRAP_COMMAND: mac ? "/usr/bin/open" : installed,
+  OD_MCP_BOOTSTRAP_ARGS: JSON.stringify(open),
+  OD_MCP_DISCOVERY: JSON.stringify({ daemon, desktop: endpoints("desktop") }),
+  OD_SIDECAR_CLIENT_ENDPOINT: daemon[0],
+};
+const start = (stdio) => spawn(found.run, [found.cli, "mcp"], { env, stdio, windowsHide: true });
+
+const answers = (endpoint) => new Promise((resolve) => {
+  const socket = net.connect(endpoint, () => { socket.destroy(); resolve(true); });
+  socket.on("error", () => resolve(false));
+});
+
+const running = (await Promise.all(daemon.map(answers))).includes(true);
+// dev status lists Cursor's servers, which starts them. Looking mustn't open the app.
+if (!running && !checking && process.env.PATH?.includes("dialectic-dev-status")) process.exit(1);
+
+if (checking) {
+  if (!running && !process.argv.includes("--start")) {
+    console.log(`ready, version ${found.version}`);
+    process.exit(0);
+  }
+  const child = start(["pipe", "pipe", "ignore"]);
+  const stop = (code, message) => { console.log(message); child.kill(); process.exit(code); };
+  const send = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  setTimeout(() => stop(1, "the app didn't answer"), 75_000);
+  child.on("error", () => stop(1, "the app didn't start"));
+  child.on("exit", () => stop(1, "the app didn't answer"));
+  let text = "";
+  child.stdout.on("data", (chunk) => {
+    text += chunk;
+    if (!text.includes("\n")) return;
+    const { result } = JSON.parse(text.split("\n")[0]);
+    if (result?.serverInfo) stop(0, `connected, version ${found.version}`);
+    stop(1, "the app gave an unexpected answer");
+  });
+  const clientInfo = { name: "dialectic-dev", version: "1" };
+  send({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo } });
+} else {
+  const child = start("inherit");
+  child.on("error", (error) => fail(error.message));
+  child.on("exit", (code, signal) => process.exit(signal ? 1 : code));
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
+}
+EOF
+}
+
+open_design_file() { echo "$HOME/.local/share/dialectic/open-design.mjs"; }
+
+# Runs before the checks, which then only read these two files.
+find_open_design() {
+  rm -f "$TMP"/open-design-runner
+  [ "$OS" != linux ] && has node || return
+  open_design_launcher >"$TMP/open-design.mjs"
+  node "$TMP/open-design.mjs" --runner 2>/dev/null | tr -d '\r' >"$TMP/open-design-runner"
+  [ -s "$TMP/open-design-runner" ] || rm "$TMP/open-design-runner"
+}
+open_design_runner() { cat "$TMP/open-design-runner" 2>/dev/null; }
+
+# run_open_design <seconds> <launcher options>
+run_open_design() {
+  local seconds=$1 runner
+  shift
+  runner=$(open_design_runner)
+  [ "$OS" = windows ] && runner=$(cygpath -u "$runner")
+  limit "$seconds" env ELECTRON_RUN_AS_NODE=1 "$runner" "$TMP/open-design.mjs" "$@" 2>/dev/null | tr -d '\r'
+}
+
+check_open_design() {
+  local answer
+  [ "$OS" = linux ] && return
+  if ! has node; then
+    put open-design wait "after Node.js is installed"
+  elif [ -z "$(open_design_runner)" ]; then
+    put open-design todo "not installed, or never opened"
+  else
+    answer=$(run_open_design 20 --check)
+    case "$answer" in
+      ready* | connected*) put open-design ok "$answer" ;;
+      *) put open-design todo "${answer:-no answer from the app}" ;;
+    esac
+  fi
+}
+
+# Whether an agent starts the launcher: prints ok, old or missing.
+open_design_entry() {
+  node -e '
+    const fs = require("fs");
+    const os = require("os");
+    const path = require("path");
+    const [agent, run, file, codex] = process.argv.slice(1);
+    const read = (name) => { try { return JSON.parse(fs.readFileSync(name, "utf8")); } catch { return null; } };
+    const same = (a, b) => path.resolve(a ?? "").toLowerCase() === path.resolve(b ?? "").toLowerCase();
+    let entry, shadow;
+    if (agent === "claude") {
+      const config = read(path.join(process.env.CLAUDE_CONFIG_DIR || os.homedir(), ".claude.json"));
+      entry = config?.mcpServers?.["open-design"];
+      // One added for this folder only wins over the one for every folder.
+      shadow = Object.entries(config?.projects ?? {})
+        .some(([dir, p]) => same(dir, process.cwd()) && p.mcpServers?.["open-design"]);
+    } else if (agent === "codex") {
+      const server = (read(codex) ?? []).find((s) => s.name === "open-design");
+      entry = server && { ...server.transport, off: !server.enabled };
+    } else {
+      entry = read(path.join(os.homedir(), ".cursor/mcp.json"))?.mcpServers?.["open-design"];
+    }
+    const good = entry && !entry.off && same(entry.command, run) && entry.args?.length === 1 &&
+      same(entry.args[0], file) && entry.env?.ELECTRON_RUN_AS_NODE === "1";
+    console.log(shadow || (entry && !good) ? "old" : good ? "ok" : "missing");
+  ' "$1" "$(open_design_runner)" "$(open_design_file)" "$TMP/codex.json" | tr -d '\r'
+}
+
+check_open_design_in() {
+  local entry
+  [ "$OS" = linux ] && return
+  if ! has "$(agent_bin "$1")"; then
+    put "$1-open-design" wait "after it's installed"
+  elif ! has node; then
+    put "$1-open-design" wait "after Node.js is installed"
+  elif [ -z "$(open_design_runner)" ]; then
+    put "$1-open-design" wait "after the Open Design app is installed"
+  else
+    entry=$(open_design_entry "$1")
+    if [ "$entry" = missing ]; then
+      put "$1-open-design" todo "not connected"
+    elif [ "$entry" = ok ] && cmp -s "$TMP/open-design.mjs" "$(open_design_file)"; then
+      put "$1-open-design" ok "connected"
+    else
+      put "$1-open-design" todo "an old connection that can stop working"
+    fi
+  fi
+}
+
+open_design_needs_connecting() {
+  local agent
+  [ -n "$(open_design_runner)" ] || return 1
+  for agent in $AGENTS; do pending "$agent-open-design" && return 0; done
+  return 1
+}
+
+# add_open_design <agent> <runner> <launcher>
+add_open_design() {
+  case "$1" in
+    claude)
+      claude mcp remove --scope local open-design
+      claude mcp remove --scope user open-design
+      claude mcp add --scope user open-design -e ELECTRON_RUN_AS_NODE=1 -- "$2" "$3"
+      ;;
+    codex)
+      codex mcp remove open-design
+      codex mcp add open-design --env ELECTRON_RUN_AS_NODE=1 -- "$2" "$3"
+      ;;
+    # Cursor has no command for this. Never write over a file that can't be read.
+    cursor)
+      node -e '
+        const fs = require("fs");
+        const path = require("path");
+        const [command, launcher] = process.argv.slice(1);
+        const file = path.join(require("os").homedir(), ".cursor/mcp.json");
+        const config = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+        config.mcpServers = {
+          ...config.mcpServers,
+          "open-design": { command, args: [launcher], env: { ELECTRON_RUN_AS_NODE: "1" } },
+        };
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify(config, null, 2) + "\n");
+      ' "$2" "$3"
+      ;;
+  esac </dev/null >/dev/null 2>&1
+}
+
+connect_open_design() {
+  local agent runner file answer
+  title "Connecting Open Design"
+  runner=$(open_design_runner)
+  file=$(open_design_file)
+  mkdir -p "$(dirname "$file")" && cp "$TMP/open-design.mjs" "$file" || return
+  [ "$OS" = windows ] && file=$(cygpath -w "$file")
+  for agent in $AGENTS; do
+    has "$(agent_bin "$agent")" && pending "$agent-open-design" || continue
+    if add_open_design "$agent" "$runner" "$file"; then
+      good "$(agent_name "$agent") connected"
+    else
+      bad "$(agent_name "$agent") couldn't be connected"
+    fi
+  done
+  say "  Testing it. This can start Open Design in the background..."
+  answer=$(run_open_design 80 --check --start)
+  case "$answer" in
+    connected*) good "Open Design answered (${answer#connected, })" ;;
+    *) bad "Open Design didn't answer. Open the app, then run dev status." ;;
+  esac
+  note "Restart any coding agent that's open, so it sees Open Design."
+}
+
+get_open_design() {
+  local app
+  title "Open Design"
+  say "  The team's designs live in the Open Design desktop app."
+  app="$(cygpath -u "${LOCALAPPDATA:-}" 2>/dev/null)/Programs/Open Design/Open Design.exe"
+  if [ "$OS" = mac ] && open -a "Open Design" 2>/dev/null; then
+    say "  You have the app, so I opened it."
+  elif [ "$OS" = windows ] && [ -f "$app" ]; then
+    "$app" >/dev/null 2>&1 &
+    say "  You have the app, so I opened it."
+  else
+    press_enter "to open the download page" || return
+    open_url https://open-design.ai/download/
+    say "  Install the app, then open it."
+  fi
+  say "  In the app, sign in with the email address the team invited, and pick the team's workspace."
+  press_enter "once you've done that" || return
+  find_open_design
+  if [ -n "$(open_design_runner)" ]; then
+    connect_open_design
+  else
+    warn "I couldn't find the app yet. Open it once, then run dev setup again."
   fi
 }
 
@@ -574,6 +888,7 @@ run_group() {
       check_github &
       check_node &
       check_uv &
+      check_open_design &
       ;;
     project)
       check_web_deps &
@@ -587,6 +902,7 @@ run_group() {
     claude | codex | cursor)
       "check_$1"
       check_server_keys "$1"
+      check_open_design_in "$1"
       ;;
   esac
   wait
@@ -596,9 +912,10 @@ run_group() {
 run_checks() {
   # shellcheck disable=SC1003
   local group pids="" pid i=0 frames='|/-\' alive
+  find_open_design
   for group in "$@"; do
     case "$group" in
-      tools) rm -f "$TMP"/git "$TMP"/github "$TMP"/node "$TMP"/uv ;;
+      tools) rm -f "$TMP"/git "$TMP"/github "$TMP"/node "$TMP"/uv "$TMP"/open-design ;;
       project) rm -f "$TMP"/web-deps "$TMP"/api-deps "$TMP"/env-* "$TMP"/skills "$TMP"/command ;;
       updates) rm -f "$TMP"/update-* ;;
       *) rm -f "$TMP/$group"-* ;;
@@ -636,6 +953,7 @@ rows() {
   echo "github|GitHub access"
   echo "node|Node.js"
   echo "uv|uv (Python)"
+  [ "$OS" = linux ] || echo "open-design|Open Design app"
   echo "Project"
   echo "web-deps|Web packages"
   echo "api-deps|API packages"
@@ -648,6 +966,7 @@ rows() {
     echo "$agent-cli|Terminal version"
     echo "$agent-account|Account"
     for server in $(servers_for "$agent"); do echo "$agent-mcp-$server|$(service_name "$server") server"; done
+    [ "$OS" = linux ] || echo "$agent-open-design|Open Design server"
     echo "$agent-plugins|Plugins"
     [ "$agent" = codex ] && echo "codex-plugins-hook|Plugin hook"
     [ "$agent" = cursor ] && echo "cursor-editor|Cursor app"
@@ -1238,7 +1557,7 @@ connect_cursor_app() {
 sign_in_agent() {
   local agent=$1 server
   has "$(agent_bin "$agent")" || return
-  if [ -z "$(blockers | grep "^$agent-" | grep -vE '^(claude|codex)-plugins\|')" ]; then return; fi
+  if [ -z "$(blockers | grep "^$agent-" | grep -vE '^((claude|codex)-plugins|[a-z]*-open-design)\|')" ]; then return; fi
   title "Connecting $(agent_name "$agent")"
   is "$agent-account" todo && sign_in_account "$agent"
   approve_servers "$agent"
@@ -1651,6 +1970,8 @@ cmd_setup() {
     Claude Code plugins this repo uses"
   has_agent codex && pending codex-plugins && plan="$plan
     Codex plugins this repo uses"
+  open_design_needs_connecting && plan="$plan
+    Open Design's connection to your coding agents"
 
   if [ -n "$plan" ]; then
     title "I'll install or create:"
@@ -1680,6 +2001,7 @@ cmd_setup() {
         title "Checking Codex plugins"
         fix_codex_plugins
       fi
+      open_design_needs_connecting && connect_open_design
     else
       say "  Skipped. Nothing was installed."
       finish
@@ -1701,6 +2023,7 @@ cmd_setup() {
     if is env-web todo || is env-api todo; then fill_env_files; fi
     is github todo && sign_in_github
     if has_agent codex && has codex && has node; then offer_to_remove_extra_plugins; fi
+    is open-design todo && get_open_design
     for agent in $AGENTS; do sign_in_agent "$agent"; done
   fi
 
@@ -1800,7 +2123,7 @@ cmd_login() {
   for agent in $AGENTS; do sign_in_agent "$agent"; done
   # shellcheck disable=SC2086
   run_checks tools $AGENTS
-  if [ -z "$(blockers | grep -E '^(github|claude|codex|cursor)[-|]' | grep -v plugins)" ]; then
+  if [ -z "$(blockers | grep -E '^(github|claude|codex|cursor)[-|]' | grep -vE 'plugins|open-design')" ]; then
     title "${GREEN}You're signed in to everything.${RESET}"
     say "  To sign in to one service again: dev login supabase"
     return 0
