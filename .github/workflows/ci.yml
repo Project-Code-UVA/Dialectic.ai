@@ -144,7 +144,9 @@ jobs:
           version: ${{ steps.supabase.outputs.version }}
       - run: supabase db start
       - run: supabase db reset
-      - run: supabase db lint --fail-on error
+      # Only our schemas (comma separated). Without this it also checks Supabase's own
+      # functions, and a new Supabase release with a mistake in one fails our CI.
+      - run: supabase db lint --schema public --fail-on error
 
   ci-passed:
     if: always()

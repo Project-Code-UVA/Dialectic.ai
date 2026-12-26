@@ -92,12 +92,16 @@ limit() {
   shift
   "$@" </dev/null &
   pid=$!
+  # Short naps, so nothing is left behind when this is stopped. A trap that ends one long nap
+  # doesn't work: bash 3.2 sometimes runs it only after the nap. Windows can't delete a folder
+  # that a process is in, hence cd.
   (
-    trap 'kill "$nap" 2>/dev/null; exit' TERM
-    sleep "$seconds" &
-    nap=$!
-    wait "$nap"
-    kill "$pid" 2>/dev/null
+    cd /
+    while [ "$seconds" -gt 0 ] && kill -0 "$pid"; do
+      sleep 1
+      seconds=$((seconds - 1))
+    done
+    kill "$pid"
   ) >/dev/null 2>&1 &
   watcher=$!
   wait "$pid" 2>/dev/null
