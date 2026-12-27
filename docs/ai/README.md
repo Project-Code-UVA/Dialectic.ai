@@ -303,7 +303,8 @@ reads:
   the order of new migrations. On a PR that changes nothing it reads, it stops early, because
   `main` already has that result. It always runs in full on `main`.
 - `dependency-review`: fails a PR that adds or updates a package to a version with a known
-  security hole. The job's page on GitHub names the package and the first fixed version.
+  security hole. The run's Summary page on GitHub lists every such package; the job's log
+  shows only the first.
 - `ci-passed`: succeeds only if every job above succeeded. The "Main PR Ruleset" requires
   only this check, so a new job is enforced as soon as it is added to `needs`.
 
