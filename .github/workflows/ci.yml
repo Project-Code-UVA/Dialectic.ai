@@ -206,7 +206,7 @@ jobs:
     steps:
       # It compares a PR with `main`, so there is nothing to do on `main` itself.
       - if: github.event_name == 'pull_request'
-        uses: actions/dependency-review-action@v5
+        uses: actions/dependency-review-action@v5.0.1
         with:
           fail-on-scopes: runtime, development, unknown
           show-patched-versions: true
