@@ -1,6 +1,6 @@
 # Weekly dependency PRs. Minor and patch updates are grouped into one PR per area;
 # each major version gets its own PR so it can be reviewed on its own.
-# Dependabot can't read skills, the Supabase CLI, @playwright/mcp or the Codex plugins.
+# Dependabot can't read skills, the Supabase CLI, @playwright/mcp or the agents' plugins.
 # .github/workflows/weekly-tool-updates.yml bumps those at the same time.
 version: 2
 updates:

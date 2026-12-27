@@ -5,7 +5,7 @@
 
 Changes files and prints a summary; it commits nothing. The "Weekly tool updates" workflow
 runs it and opens a PR. Covers the skills in skills-lock.json, the MCP servers pinned to a
-version (npx or uvx), the Codex plugins and the Supabase CLI.
+version (npx or uvx), the Claude Code and Codex plugins and the Supabase CLI.
 """
 
 import json
@@ -100,6 +100,42 @@ def bump_mcp_servers():
             yield f"MCP server `{name}`: [{package}]({page}{package}) {old} to {new}"
 
 
+def head_commit(repo):
+    return subprocess.run(
+        ["git", "ls-remote", f"https://github.com/{repo}", "HEAD"],
+        capture_output=True, text=True, check=True,
+    ).stdout.split()[0]
+
+
+def claude_plugin_version(repo, commit, name):
+    def file(path):
+        with open_url(f"https://raw.githubusercontent.com/{repo}/{commit}/{path}") as page:
+            return json.load(page)
+
+    plugins = file(".claude-plugin/marketplace.json")["plugins"]
+    folder = next(plugin["source"] for plugin in plugins if plugin["name"] == name)
+    return file(f"{folder.removeprefix('./')}/.claude-plugin/plugin.json")["version"]
+
+
+def bump_claude_plugins():
+    path = ".claude/settings.json"
+    settings = json.loads(read(path))
+    for plugin, enabled in settings.get("enabledPlugins", {}).items():
+        name, market = plugin.split("@")
+        source = settings.get("extraKnownMarketplaces", {}).get(market, {}).get("source", {})
+        if not enabled or "ref" not in source:
+            continue
+        repo, old = source["repo"], source["ref"]
+        new = head_commit(repo)
+        # The repo also holds other plugins, so most of its commits don't change ours.
+        versions = [claude_plugin_version(repo, commit, name) for commit in (old, new)]
+        if versions[0] != versions[1]:
+            source["ref"] = new
+            write(path, json.dumps(settings, indent=2) + "\n")
+            url = f"https://github.com/{repo}/compare/{old}...{new}"
+            yield f"Claude Code plugin `{name}`: [{versions[0]} to {versions[1]}]({url})"
+
+
 def bump_codex_plugins():
     path = ".ai/codex-plugins.json"
     plugins = json.loads(read(path))
@@ -125,7 +161,8 @@ def bump_supabase():
 
 
 def main():
-    for bump in (bump_skills, bump_mcp_servers, bump_codex_plugins, bump_supabase):
+    for bump in (bump_skills, bump_mcp_servers, bump_claude_plugins, bump_codex_plugins,
+                 bump_supabase):
         for line in bump():
             print(f"- {line}")
 

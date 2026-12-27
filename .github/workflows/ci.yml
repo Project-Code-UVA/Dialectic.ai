@@ -165,7 +165,7 @@ jobs:
       # Only our schemas (comma separated). Without this it also checks Supabase's own
       # functions, and a new Supabase release with a mistake in one fails our CI.
       - run: supabase db lint --schema public --fail-on error
-      - name: Every table has row-level security on and no policies
+      - name: The Supabase Data API can't reach any data
         run: psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f scripts/check-rls.sql
 
   ci-passed:
