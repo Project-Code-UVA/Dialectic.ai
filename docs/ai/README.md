@@ -202,7 +202,7 @@ None of pstack's skills are copied into this repo. Each tool installs it as a pl
 | ----------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
 | Cursor      | Official, `pstack` from Cursor's marketplace           | Open this repo in Cursor. It downloads the plugins in `.cursor/settings.json`.                                               |
 | Claude Code | Official, `pstack@cursor-plugins` from `cursor/plugins` | `dev setup`, because the version is a commit in `.claude/settings.json`                                                       |
-| Codex       | Community port, `pstack@pstack-claude` from `michael-denyer/pstack-claude` | `codex plugin marketplace add michael-denyer/pstack-claude --ref v1.0.2`, then `codex plugin add pstack@pstack-claude` |
+| Codex       | Community port, `pstack@pstack-claude` from `michael-denyer/pstack-claude` | `dev setup`, because the version is in `.ai/codex-plugins.json`                                                              |
 
 Cursor doesn't make a Codex edition. We chose this port over `Aqua-123/pstack-for-codex`
 because it follows the current pstack release, is maintained daily and is tested on Windows.
