@@ -6,7 +6,8 @@
 
 Changes files and prints a summary; it commits nothing. The "Weekly tool updates" workflow
 runs it and opens a PR. Covers the skills in skills-lock.json, the MCP servers pinned to a
-version (npx or uvx), the Claude Code and Codex plugins and the Supabase CLI.
+version (npx or uvx), the Claude Code and Codex plugins, the Supabase CLI, Render's Python and
+the nvm that dev.sh installs.
 """
 
 import json
@@ -130,8 +131,8 @@ def bump_mcp_servers():
             new = latest(package)
             if new == old:
                 continue
-            for path in (".ai/mcp.servers.json", "docs/ai/README.md"):
-                write(path, read(path).replace(arg, f"{package}{separator}{new}"))
+            path = ".ai/mcp.servers.json"
+            write(path, read(path).replace(arg, f"{package}{separator}{new}"))
             subprocess.run([sys.executable, "scripts/sync-mcp.py"], cwd=ROOT, check=True,
                            stdout=subprocess.DEVNULL)
             yield f"MCP server `{name}`: [{package}]({page}{package}) {old} to {new}"
@@ -173,14 +174,17 @@ def bump_claude_plugins():
             yield f"Claude Code plugin `{name}`: [{versions[0]} to {versions[1]}]({url})"
 
 
+def latest_release(repo):
+    # GitHub redirects this page to the newest stable release.
+    with open_url(f"https://github.com/{repo}/releases/latest") as page:
+        return page.url.rsplit("/", 1)[1]
+
+
 def bump_codex_plugins():
     path = ".ai/codex-plugins.json"
     plugins = json.loads(read(path))
     for name, plugin in plugins.items():
-        old = plugin["ref"]
-        # GitHub redirects this page to the newest stable release.
-        with open_url(f"https://github.com/{plugin['repo']}/releases/latest") as page:
-            new = page.url.rsplit("/", 1)[1]
+        old, new = plugin["ref"], latest_release(plugin["repo"])
         if new != old and re.fullmatch(r"v[\d.]+", new):
             plugin["ref"] = new
             write(path, json.dumps(plugins, indent=2) + "\n")
@@ -197,9 +201,30 @@ def bump_supabase():
         yield f"Supabase CLI: [{old} to {new}]({url})"
 
 
+def bump_python():
+    """Render needs a full version. Everything else follows api/.python-version."""
+    series = read("api/.python-version").strip()
+    with open_url("https://raw.githubusercontent.com/actions/python-versions/main/versions-manifest.json") as page:
+        releases = json.load(page)  # newest first
+    new = next(r["version"] for r in releases if r["stable"] and r["version"].startswith(f"{series}."))
+    text = read("render.yaml")
+    before, old = re.search(r'(key: PYTHON_VERSION\n\s+value: )"([\d.]+)"', text).groups()
+    if new != old:
+        write("render.yaml", text.replace(f'{before}"{old}"', f'{before}"{new}"'))
+        yield f"Python on Render: [{old} to {new}](https://docs.python.org/{series}/whatsnew/changelog.html)"
+
+
+def bump_nvm():
+    text = read("dev.sh")
+    old, new = re.search(r"^NVM_VERSION=(\S+)$", text, re.M)[1], latest_release("nvm-sh/nvm")
+    if new != old and re.fullmatch(r"v[\d.]+", new):
+        write("dev.sh", text.replace(f"NVM_VERSION={old}", f"NVM_VERSION={new}"))
+        yield f"nvm: [{old} to {new}](https://github.com/nvm-sh/nvm/compare/{old}...{new})"
+
+
 def main():
     everything = (bump_skills, bump_licenses, bump_mcp_servers, bump_claude_plugins,
-                  bump_codex_plugins, bump_supabase)
+                  bump_codex_plugins, bump_supabase, bump_python, bump_nvm)
     for bump in (bump_licenses,) if "--licenses" in sys.argv[1:] else everything:
         for line in bump():
             print(f"- {line}")

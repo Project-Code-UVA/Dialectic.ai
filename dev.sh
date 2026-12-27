@@ -9,17 +9,23 @@
 # no mapfile. The MCP servers and plugins it checks are read from the repo's own
 # config files, so adding one there needs no change here.
 
-NODE_MAJOR=24
 NVM_VERSION=v0.42.0
 ALL_AGENTS="claude codex cursor"
 # Blank values that block setup. Any other blank value in .env.example is a warning.
 REQUIRED_ENV=" NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY NEXT_PUBLIC_API_URL DATABASE_URL SUPABASE_URL "
+BLANK=$' \r"\''
 BLOCK_BEGIN="# >>> dialectic dev command >>>"
 BLOCK_END="# <<< dialectic dev command <<<"
 
 START_DIR=$PWD
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 1
 cd "$ROOT" || exit 1
+
+# The Node.js version is in web/package.json, where CI and Vercel read it too.
+IFS= read -r -d '' package <web/package.json
+engine='"engines":[^}]*"node": *"([0-9]+)'
+[[ $package =~ $engine ]] || { echo "web/package.json doesn't say which Node.js version to use." >&2 && exit 1; }
+NODE_MAJOR=${BASH_REMATCH[1]}
 
 case "$(uname -s)" in
   Darwin) OS=mac ;;
@@ -120,16 +126,46 @@ add_path() {
 # loses basic commands such as Get-FileHash.
 windows_powershell() { env -u PSModulePath powershell.exe "$@"; }
 
-node_major() { node -v 2>/dev/null | sed -n 's/^v\([0-9]*\)\..*/\1/p'; }
+node_major() {
+  local version
+  version=$(node -v 2>/dev/null)
+  case "$version" in v[0-9]*.*) version=${version#v} && echo "${version%%.*}" ;; esac
+}
+
+# The PATH that Windows gives new terminals. Git Bash shows the registry as files, and reading
+# those is much faster than starting PowerShell, which is only needed if a %NAME% is unknown.
+windows_registry_path() {
+  local key value name all=""
+  for key in HKEY_CURRENT_USER/Environment \
+    "HKEY_LOCAL_MACHINE/SYSTEM/CurrentControlSet/Control/Session Manager/Environment"; do
+    value=""
+    IFS= read -r -d '' value <"/proc/registry/$key/Path"
+    all="$all;$value"
+  done
+  while [[ $all =~ %([A-Za-z_][A-Za-z0-9_]*)% ]]; do
+    name=${BASH_REMATCH[1]}
+    # Git Bash spells some names in capitals. It also rewrites PATH, so that one is no use here.
+    value=${!name:-}
+    [ -n "$value" ] || { name=$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]') && value=${!name:-}; }
+    case "$name=$value" in [Pp][Aa][Tt][Hh]=* | *= | *%*) break ;; esac
+    all=${all//"${BASH_REMATCH[0]}"/$value}
+  done
+  case "$all" in
+    ";" | *%*)
+      windows_powershell -NoProfile -Command \
+        "[Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine')" \
+        </dev/null | tr -d '\r'
+      ;;
+    *) printf '%s\n' "$all" ;;
+  esac
+}
 
 # Find tools that are installed but not on this shell's PATH yet, for example because
 # the installer only changed the PATH of future terminals.
 refresh_path() {
   if [ "$OS" = windows ]; then
     local registry
-    registry=$(windows_powershell -NoProfile -Command \
-      "[Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine')" \
-      2>/dev/null </dev/null | tr -d '\r')
+    registry=$(windows_registry_path 2>/dev/null)
     [ -n "$registry" ] && PATH="$PATH:$(cygpath -u -p "$registry" 2>/dev/null)"
     [ -n "${LOCALAPPDATA:-}" ] && add_path "$(cygpath -u "$LOCALAPPDATA")/cursor-agent"
   elif [ "$OS" = mac ]; then
@@ -140,11 +176,17 @@ refresh_path() {
   export PATH
   hash -r
   local major dir
-  major=$(node_major)
+  NODE_VERSION=$(node -v 2>/dev/null)
+  major=${NODE_VERSION#v}
+  major=${major%%.*}
   if [ "${major:-0}" -lt "$NODE_MAJOR" ]; then
     for dir in "${NVM_DIR:-$HOME/.nvm}/versions/node/v$NODE_MAJOR".*/bin \
       "$BREW_HOME/opt/node@$NODE_MAJOR/bin"; do
-      [ -x "$dir/node" ] && PATH="$dir:$PATH" && export PATH && hash -r && break
+      [ -x "$dir/node" ] || continue
+      export PATH="$dir:$PATH"
+      hash -r
+      NODE_VERSION=$(node -v 2>/dev/null)
+      break
     done
   fi
 }
@@ -165,9 +207,16 @@ open_file() {
   esac >/dev/null 2>&1
 }
 
-agent_name() {
-  case "$1" in claude) echo "Claude Code" ;; codex) echo "Codex" ;; cursor) echo "Cursor" ;; esac
+# Sets NAME to what people call an agent or service. agent_name and service_name print it.
+name_of() {
+  case "$1" in
+    claude) NAME="Claude Code" ;; codex) NAME=Codex ;; cursor) NAME=Cursor ;;
+    supabase) NAME=Supabase ;; vercel) NAME=Vercel ;; render) NAME=Render ;;
+    playwright) NAME=Playwright ;; *) NAME=$1 ;;
+  esac
 }
+agent_name() { name_of "$1" && echo "$NAME"; }
+service_name() { name_of "$1" && echo "$NAME"; }
 agent_bin() {
   case "$1" in
     claude | codex) echo "$1" ;;
@@ -175,21 +224,40 @@ agent_bin() {
     cursor) if has cursor-agent; then echo cursor-agent; else echo cursor-agent.cmd; fi ;;
   esac
 }
-service_name() {
-  case "$1" in
-    supabase) echo "Supabase" ;; vercel) echo "Vercel" ;; render) echo "Render" ;;
-    playwright) echo "Playwright" ;; *) echo "$1" ;;
-  esac
+
+# Reads the repo's config files, once per run of checks. Writes:
+#   servers              "<agent> <type> <name>" for each MCP server this repo defines
+#   server-keys          "<server> <names>" for servers that need variables you haven't set
+#   cursor-plugin-names  the Cursor plugins this repo turns on
+read_repo_config() {
+  rm -f "$TMP"/servers "$TMP"/server-keys "$TMP"/cursor-plugin-names
+  # shellcheck disable=SC2086
+  has node && node -e '
+    const fs = require("fs");
+    const [folder, ...agents] = process.argv.slice(1);
+    const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+    const write = (name, lines) => fs.writeFileSync(`${folder}/${name}`, lines.map((line) => line + "\n").join(""));
+    const servers = Object.entries(read(".ai/mcp.servers.json").servers);
+    write("servers", agents.flatMap((agent) => servers
+      .filter(([, s]) => (s.targets ?? [agent]).includes(agent))
+      .map(([name, s]) => `${agent} ${s.type} ${name}`)));
+    write("server-keys", servers
+      .map(([name, s]) => [name, (s.env_vars ?? []).filter((key) => !process.env[key])])
+      .filter(([, blank]) => blank.length)
+      .map(([name, blank]) => `${name} ${blank.join(", ")}`));
+    const { plugins = {} } = read(".cursor/settings.json");
+    write("cursor-plugin-names", Object.keys(plugins).filter((name) => plugins[name].enabled));
+  ' "$TMP" $ALL_AGENTS 2>/dev/null
 }
 
 # servers_for <agent> [http]: MCP servers this repo defines for the agent.
 servers_for() {
-  node -e '
-    const [agent, type] = process.argv.slice(1);
-    const { servers } = JSON.parse(require("fs").readFileSync(".ai/mcp.servers.json", "utf8"));
-    for (const [name, s] of Object.entries(servers))
-      if ((s.targets ?? [agent]).includes(agent) && (!type || s.type === type)) console.log(name);
-  ' "$@" 2>/dev/null | tr -d '\r'
+  local agent type name
+  [ -f "$TMP/servers" ] || read_repo_config
+  [ -f "$TMP/servers" ] || return
+  while read -r agent type name; do
+    if [ "$agent" = "$1" ] && [ "${2:-$type}" = "$type" ]; then echo "$name"; fi
+  done <"$TMP/servers"
 }
 
 supabase_ref() { sed -n 's/.*project_ref=\([a-z0-9]*\).*/\1/p' .ai/mcp.servers.json | head -1; }
@@ -205,15 +273,24 @@ has_agent() { case " $AGENTS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 #   todo  needs fixing    wait  can't be checked until something else is fixed
 
 put() { printf '%s|%s\n' "$2" "$3" >"$TMP/$1"; }
-state() { if [ -f "$TMP/$1" ]; then sed -n '1s/|.*//p' "$TMP/$1"; else echo todo; fi; }
-detail() { if [ -f "$TMP/$1" ]; then sed -n '1s/^[^|]*|//p' "$TMP/$1"; else echo "could not be checked"; fi; }
-is() { [ "$(state "$1")" = "$2" ]; }
-pending() { case "$(state "$1")" in todo | wait) return 0 ;; *) return 1 ;; esac; }
+# load <check>: puts a result in STATE and DETAIL. This runs for every line dev prints, so it
+# starts no other program: on Windows each one takes long enough to notice.
+load() {
+  STATE=todo DETAIL="could not be checked"
+  [ -f "$TMP/$1" ] && IFS='|' read -r STATE DETAIL <"$TMP/$1"
+  return 0
+}
+detail() { load "$1" && printf '%s\n' "$DETAIL"; }
+is() { load "$1" && [ "$STATE" = "$2" ]; }
+pending() { load "$1" && case "$STATE" in todo | wait) return 0 ;; *) return 1 ;; esac; }
 
 check_git() {
-  local name email
-  name=$(git config user.name)
-  email=$(git config user.email)
+  local key value name="" email=""
+  while read -r key value; do
+    case "$key" in user.name) name=$value ;; user.email) email=$value ;; esac
+  done <<EOF
+$(git config --get-regexp '^user\.(name|email)$')
+EOF
   if [ -n "$name" ] && [ -n "$email" ]; then
     put git ok "commits as $name"
   else
@@ -236,21 +313,27 @@ check_github() {
 }
 
 check_node() {
-  local major
-  major=$(node_major)
+  local version=$NODE_VERSION major
+  major=${version#v}
+  major=${major%%.*}
   if [ -z "$major" ]; then
     put node todo "not installed"
   elif [ "$major" -lt "$NODE_MAJOR" ]; then
-    put node todo "$(node -v) is too old; the project uses $NODE_MAJOR"
+    put node todo "$version is too old; the project uses $NODE_MAJOR"
   elif [ "$major" -gt "$NODE_MAJOR" ]; then
-    put node warn "$(node -v); the project uses $NODE_MAJOR, so results may differ from CI"
+    put node warn "$version; the project uses $NODE_MAJOR, so results may differ from CI"
   else
-    put node ok "$(node -v)"
+    put node ok "$version"
   fi
 }
 
 check_uv() {
-  if has uv; then put uv ok "$(uv --version 2>/dev/null | awk '{print $2}')"; else put uv todo "not installed"; fi
+  local version
+  has uv || { put uv todo "not installed" && return; }
+  # "uv 1.2.3 (details)"
+  version=$(uv --version 2>/dev/null)
+  version=${version#* }
+  put uv ok "${version%% *}"
 }
 
 check_web_deps() {
@@ -290,7 +373,22 @@ check_api_deps() {
   fi
 }
 
-env_value() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -1 | tr -d '\r"'"'" | sed 's/^ *//; s/ *$//'; }
+# blank_env <file>: given lines like NAME=, prints each NAME that has no value in the file.
+blank_env() {
+  local line key value filled=" "
+  while IFS= read -r line || [ -n "$line" ]; do
+    key=${line%%=*} value=${line#*=}
+    [ "$key" = "$line" ] && continue
+    # The last line for a name wins. Quotes and spaces alone are still blank.
+    filled=${filled//" $key "/ }
+    [ -n "${value//[$BLANK]/}" ] && filled="$filled$key "
+  done <"$1"
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ $line =~ ^[A-Z][A-Z0-9_]*= ]] || continue
+    key=${line%%=*}
+    case "$filled" in *" $key "*) ;; *) echo "$key" ;; esac
+  done
+}
 
 # check_env <id> <file> <example>: reports the names of blank variables, never values.
 check_env() {
@@ -299,8 +397,7 @@ check_env() {
     put "$1" todo "file is missing"
     return
   fi
-  for key in $(sed -n 's/^\([A-Z][A-Z0-9_]*\)=.*/\1/p' "$3"); do
-    [ -n "$(env_value "$2" "$key")" ] && continue
+  for key in $(blank_env "$2" <"$3"); do
     case "$REQUIRED_ENV" in *" $key "*) required="$required $key" ;; *) optional="$optional $key" ;; esac
   done
   if [ -n "$required" ]; then
@@ -324,7 +421,10 @@ check_skills() {
   put skills ok "$total skills"
 }
 
-# Every agent check starts the same way: installed, then signed in.
+first_line() { local line="" && IFS= read -r line; printf '%s\n' "${line%$'\r'}"; }
+
+# Every agent check starts the same way: installed, then its version. The agents take a while
+# to answer, so each check asks for everything at once and then waits.
 check_agent_base() {
   local agent=$1 bin server
   bin=$(agent_bin "$agent")
@@ -334,7 +434,7 @@ check_agent_base() {
     for server in $(servers_for "$agent"); do put "$agent-mcp-$server" wait "after it's installed"; done
     return 1
   fi
-  put "$agent-cli" ok "$(limit 20 "$bin" --version 2>/dev/null | tr -d '\r' | head -1)"
+  put "$agent-cli" ok "$(limit 20 "$bin" --version 2>/dev/null | first_line)" &
 }
 
 check_claude() {
@@ -345,9 +445,10 @@ check_claude() {
     put claude-account ok "signed in"
   else
     put claude-account todo "not signed in"
-  fi
+  fi &
   if ! has node; then
     put claude-plugins wait "after Node.js is installed"
+    wait
     return
   fi
   for server in $(servers_for claude); do
@@ -362,7 +463,8 @@ check_claude() {
       esac
     ) &
   done
-  claude_missing_plugins >"$TMP/claude-missing-plugins"
+  list_claude_plugins >"$TMP/claude-plugins.json"
+  claude_missing_plugins "$TMP/claude-plugins.json" >"$TMP/claude-missing-plugins"
   if [ -s "$TMP/claude-missing-plugins" ]; then
     put claude-plugins todo "missing: $(tr '\n' ' ' <"$TMP/claude-missing-plugins")"
   else
@@ -371,10 +473,12 @@ check_claude() {
   wait
 }
 
+list_claude_plugins() { limit 30 claude plugin list --json 2>/dev/null; }
+
 # Plugins the repo turns on in .claude/settings.json that this machine doesn't have.
+# Takes the file that list_claude_plugins was saved to.
 claude_missing_plugins() {
-  # No temporary file: dev status runs this twice at the same time.
-  limit 30 claude plugin list --json 2>/dev/null | node -e '
+  node -e '
     const fs = require("fs");
     const path = require("path");
     const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
@@ -386,11 +490,11 @@ claude_missing_plugins() {
         p.id === id && p.enabled && (!p.projectPath || same(p.projectPath, process.cwd())));
       if (!found) console.log(id);
     }
-  ' | tr -d '\r'
+  ' <"$1"
 }
 
 check_codex() {
-  local server status
+  local server name status kind plugin missing="" extra="" hook=""
   put codex-plugins wait "after Codex is installed"
   put codex-plugins-hook wait "after the plugins are installed"
   check_agent_base codex || return
@@ -398,41 +502,46 @@ check_codex() {
     put codex-account ok "signed in"
   else
     put codex-account todo "not signed in"
-  fi
+  fi &
   if ! has node; then
     put codex-plugins wait "after Node.js is installed"
+    wait
     return
   fi
-  codex_plugins >"$TMP/codex-plugin-findings"
-  if grep -q '^missing ' "$TMP/codex-plugin-findings"; then
-    put codex-plugins todo "missing: $(codex_plugins_that missing | tr '\n' ' ')"
-  elif grep -q '^extra ' "$TMP/codex-plugin-findings"; then
-    put codex-plugins warn "installed, but you also have $(codex_plugins_that extra | tr '\n' ' ')"
+  codex_plugins >"$TMP/codex-plugin-findings" &
+  limit 45 codex mcp list --json >"$TMP/codex.json" 2>/dev/null
+  wait
+  while read -r kind plugin; do
+    case "$kind" in missing) missing="$missing$plugin " ;; extra) extra="$extra$plugin " ;; hook) hook=1 ;; esac
+  done <"$TMP/codex-plugin-findings"
+  if [ -n "$missing" ]; then
+    put codex-plugins todo "missing: $missing"
+  elif [ -n "$extra" ]; then
+    put codex-plugins warn "installed, but you also have $extra"
   else
     put codex-plugins ok "installed"
   fi
-  if grep -q '^hook ' "$TMP/codex-plugin-findings"; then
+  if [ -n "$hook" ]; then
     put codex-plugins-hook todo "needs your approval"
-  elif ! is codex-plugins todo; then
+  elif [ -z "$missing" ]; then
     put codex-plugins-hook ok "approved"
   fi
-  limit 45 codex mcp list --json >"$TMP/codex.json" 2>/dev/null
   node -e '
     let list = [];
     try { list = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch {}
     for (const s of list) console.log(s.name + " " + (s.enabled ? s.auth_status : "disabled"));
-  ' <"$TMP/codex.json" | tr -d '\r' >"$TMP/codex-servers"
-  for server in $(servers_for codex); do
-    status=$(awk -v name="$server" '$1 == name { print $2 }' "$TMP/codex-servers")
+  ' <"$TMP/codex.json" >"$TMP/codex-servers"
+  for server in $(servers_for codex); do put "codex-mcp-$server" todo "Codex doesn't trust this folder yet"; done
+  while read -r name status; do
+    [ -f "$TMP/codex-mcp-$name" ] || continue
     case "$status" in
-      "") put "codex-mcp-$server" todo "Codex doesn't trust this folder yet" ;;
-      not_logged_in) put "codex-mcp-$server" todo "needs sign-in" ;;
-      disabled) put "codex-mcp-$server" todo "turned off in your Codex settings" ;;
-      unsupported) put "codex-mcp-$server" ok "ready" ;;
-      unknown) put "codex-mcp-$server" warn "Codex couldn't tell whether you're signed in" ;;
-      *) put "codex-mcp-$server" ok "signed in" ;;
+      not_logged_in) put "codex-mcp-$name" todo "needs sign-in" ;;
+      disabled) put "codex-mcp-$name" todo "turned off in your Codex settings" ;;
+      unsupported) put "codex-mcp-$name" ok "ready" ;;
+      unknown) put "codex-mcp-$name" warn "Codex couldn't tell whether you're signed in" ;;
+      *) put "codex-mcp-$name" ok "signed in" ;;
     esac
-  done
+  done <"$TMP/codex-servers"
 }
 
 # Compares this machine with .ai/codex-plugins.json. Prints one line per finding:
@@ -461,7 +570,7 @@ codex_plugins() {
       else if (hook && !config.includes(`[hooks.state."${id}:`)) console.log("hook " + id);
       for (const other of have) if (other !== id && other.startsWith(name)) console.log("extra " + other);
     }
-  ' | tr -d '\r'
+  '
 }
 
 codex_plugins_that() { sed -n "s/^$1 //p" "$TMP/codex-plugin-findings"; }
@@ -477,70 +586,78 @@ cursor_app_installed() {
 # The editor and the terminal version keep separate approvals and sign-ins. The editor
 # records each server under ~/.cursor/projects/<repo path with dashes>/mcps/.
 cursor_editor_dir() {
-  local path slug dir
-  path=$ROOT
-  [ "$OS" = windows ] && path=$(cygpath -m "$ROOT")
-  slug=$(printf '%s' "$path" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-//; s/-$//' | tr '[:upper:]' '[:lower:]')
+  local slug dir LC_ALL=C
+  slug=$ROOT
+  [ "$OS" = windows ] && slug=$(cygpath -m "$ROOT")
+  slug=${slug//[!A-Za-z0-9]/-}
+  while [[ $slug == *--* ]]; do slug=${slug//--/-}; done
+  slug=${slug#-}
+  slug=${slug%-}
+  shopt -s nocasematch
   for dir in "$HOME/.cursor/projects"/*/; do
     dir=${dir%/}
-    [ "$(basename "$dir" | tr '[:upper:]' '[:lower:]')" = "$slug" ] && echo "$dir/mcps" && return
+    [[ ${dir##*/} == "$slug" ]] && echo "$dir/mcps" && return
   done
 }
 
 check_cursor() {
-  local server line editor dir plugin missing=""
+  local bin server line editor folders plugin missing=""
+  bin=$(agent_bin cursor)
   # The app and the terminal version share one plugin folder.
-  has node && for plugin in $(node -e '
-    const { plugins = {} } = JSON.parse(require("fs").readFileSync(".cursor/settings.json", "utf8"));
-    for (const [name, p] of Object.entries(plugins)) if (p.enabled) console.log(name);
-  ' | tr -d '\r'); do
-    ls -d "$HOME/.cursor/plugins/cache"/*/"$plugin"/*/ >/dev/null 2>&1 || missing="$missing $plugin"
-  done
   if ! has node; then
     put cursor-plugins wait "after Node.js is installed"
-  elif [ -n "$missing" ]; then
-    put cursor-plugins todo "not downloaded yet:$missing"
   else
-    put cursor-plugins ok "installed"
+    while read -r plugin; do
+      folders=("$HOME/.cursor/plugins/cache"/*/"$plugin"/*/)
+      [ -d "${folders[0]}" ] || missing="$missing $plugin"
+    done <"$TMP/cursor-plugin-names"
+    if [ -n "$missing" ]; then
+      put cursor-plugins todo "not downloaded yet:$missing"
+    else
+      put cursor-plugins ok "installed"
+    fi
   fi
-  missing=""
   if check_agent_base cursor; then
-    case "$(limit 30 "$(agent_bin cursor)" status 2>&1)" in
+    case "$(limit 30 "$bin" status 2>&1)" in
       *"Not logged in"*) put cursor-account todo "not signed in" ;;
       *"ogged in"*) put cursor-account ok "signed in" ;;
       *) put cursor-account todo "couldn't tell whether you're signed in" ;;
-    esac
+    esac &
     if has node; then
+      for server in $(servers_for cursor); do put "cursor-mcp-$server" todo "not connecting"; done
       # This starts every server. PATH is the only variable of ours that Cursor passes on, so
       # the marker in it tells the Open Design launcher not to open the app.
-      PATH="$PATH:/dialectic-dev-status" limit 60 "$(agent_bin cursor)" mcp list 2>/dev/null |
-        tr -d '\r' >"$TMP/cursor-servers"
-      for server in $(servers_for cursor); do
-        line=$(sed -n "s/^$server: *//p" "$TMP/cursor-servers" | head -1)
-        case "$line" in
+      PATH="$PATH:/dialectic-dev-status" limit 60 "$bin" mcp list >"$TMP/cursor-servers" 2>/dev/null
+      while IFS=: read -r server line; do
+        [ -f "$TMP/cursor-mcp-$server" ] || continue
+        case "${line# }" in
           ready*) put "cursor-mcp-$server" ok "ready" ;;
           *approval*) put "cursor-mcp-$server" todo "needs your approval" ;;
           *authentication*) put "cursor-mcp-$server" todo "needs sign-in" ;;
           disabled*) put "cursor-mcp-$server" todo "turned off; needs your approval" ;;
-          *) put "cursor-mcp-$server" todo "not connecting" ;;
         esac
-      done
+      done <"$TMP/cursor-servers"
     fi
   fi
   if ! cursor_app_installed; then
     put cursor-editor ok "app not installed, nothing to do"
+    wait
     return
   fi
+  missing=""
   editor=$(cursor_editor_dir)
   for server in $(servers_for cursor); do
-    dir=$(ls -d "$editor"/project-*-"$server" 2>/dev/null | head -1)
-    if [ -z "$editor" ] || [ -z "$dir" ] || [ -f "$dir/STATUS.md" ]; then missing="$missing $(service_name "$server")"; fi
+    folders=("$editor"/project-*-"$server")
+    if [ -z "$editor" ] || [ ! -d "${folders[0]}" ] || [ -f "${folders[0]}/STATUS.md" ]; then
+      missing="$missing $(service_name "$server")"
+    fi
   done
   if [ -n "$missing" ]; then
     put cursor-editor todo "not connected in the app:$missing"
   else
     put cursor-editor ok "servers connected in the app"
   fi
+  wait
 }
 
 # ---------------------------------------------------------------- Open Design
@@ -688,10 +805,10 @@ find_open_design() {
   rm -f "$TMP"/open-design-runner
   [ "$OS" != linux ] && has node || return
   open_design_launcher >"$TMP/open-design.mjs"
-  node "$TMP/open-design.mjs" --runner 2>/dev/null | tr -d '\r' >"$TMP/open-design-runner"
+  node "$TMP/open-design.mjs" --runner 2>/dev/null >"$TMP/open-design-runner"
   [ -s "$TMP/open-design-runner" ] || rm "$TMP/open-design-runner"
 }
-open_design_runner() { cat "$TMP/open-design-runner" 2>/dev/null; }
+open_design_runner() { [ -f "$TMP/open-design-runner" ] && first_line <"$TMP/open-design-runner"; }
 
 # run_open_design <seconds> <launcher options>
 run_open_design() {
@@ -699,7 +816,7 @@ run_open_design() {
   shift
   runner=$(open_design_runner)
   [ "$OS" = windows ] && runner=$(cygpath -u "$runner")
-  limit "$seconds" env ELECTRON_RUN_AS_NODE=1 "$runner" "$TMP/open-design.mjs" "$@" 2>/dev/null | tr -d '\r'
+  limit "$seconds" env ELECTRON_RUN_AS_NODE=1 "$runner" "$TMP/open-design.mjs" "$@" 2>/dev/null
 }
 
 check_open_design() {
@@ -743,7 +860,7 @@ open_design_entry() {
     const good = entry && !entry.off && same(entry.command, run) && entry.args?.length === 1 &&
       same(entry.args[0], file) && entry.env?.ELECTRON_RUN_AS_NODE === "1";
     console.log(shadow || (entry && !good) ? "old" : good ? "ok" : "missing");
-  ' "$1" "$(open_design_runner)" "$(open_design_file)" "$TMP/codex.json" | tr -d '\r'
+  ' "$1" "$(open_design_runner)" "$(open_design_file)" "$TMP/codex.json"
 }
 
 check_open_design_in() {
@@ -870,19 +987,10 @@ check_server_keys() {
   local server names
   has node || return
   while read -r server names; do
-    [ -n "$server" ] || continue
-    if is "$1-mcp-$server" ok || [ "$(detail "$1-mcp-$server")" = "not connecting" ]; then
+    if is "$1-mcp-$server" ok || [ "$DETAIL" = "not connecting" ]; then
       put "$1-mcp-$server" todo "needs the environment variable $names"
     fi
-  done <<EOF
-$(node -e '
-    const { servers } = JSON.parse(require("fs").readFileSync(".ai/mcp.servers.json", "utf8"));
-    for (const [name, s] of Object.entries(servers)) {
-      const blank = (s.env_vars ?? []).filter((key) => !process.env[key]);
-      if (blank.length) console.log(name + " " + blank.join(", "));
-    }
-  ' | tr -d '\r')
-EOF
+  done <"$TMP/server-keys"
 }
 
 run_group() {
@@ -915,15 +1023,21 @@ run_group() {
 # run_checks <group>...: groups run side by side, with a spinner.
 run_checks() {
   # shellcheck disable=SC1003
-  local group pids="" pid i=0 frames='|/-\' alive
-  find_open_design
+  local group pids="" pid i=0 frames='|/-\' alive old=()
   for group in "$@"; do
     case "$group" in
-      tools) rm -f "$TMP"/git "$TMP"/github "$TMP"/node "$TMP"/uv "$TMP"/open-design ;;
-      project) rm -f "$TMP"/web-deps "$TMP"/api-deps "$TMP"/env-* "$TMP"/skills "$TMP"/command ;;
-      updates) rm -f "$TMP"/update-* ;;
-      *) rm -f "$TMP/$group"-* ;;
+      tools) old+=("$TMP"/git "$TMP"/github "$TMP"/node "$TMP"/uv "$TMP"/open-design) ;;
+      project) old+=("$TMP"/web-deps "$TMP"/api-deps "$TMP"/env-* "$TMP"/skills "$TMP"/command) ;;
+      updates) old+=("$TMP"/update-*) ;;
+      *) old+=("$TMP/$group"-*) ;;
     esac
+  done
+  rm -f "${old[@]}"
+  # The groups read what these two find.
+  find_open_design &
+  read_repo_config
+  wait $!
+  for group in "$@"; do
     run_group "$group" 2>/dev/null &
     pids="$pids $!"
   done
@@ -934,7 +1048,7 @@ run_checks() {
       for pid in $pids; do kill -0 "$pid" 2>/dev/null && alive=1; done
       [ "$alive" = 1 ] || break
       printf '\r  %s Checking your setup...' "${frames:i++%4:1}"
-      sleep 0.2
+      sleep 0.1
     done
     printf '\r\033[K\033[?25h'
   fi
@@ -966,10 +1080,10 @@ rows() {
   echo "skills|Shared skills"
   echo "command|dev command"
   for agent in $AGENTS; do
-    agent_name "$agent"
+    name_of "$agent" && echo "$NAME"
     echo "$agent-cli|Terminal version"
     echo "$agent-account|Account"
-    for server in $(servers_for "$agent"); do echo "$agent-mcp-$server|$(service_name "$server") server"; done
+    for server in $(servers_for "$agent"); do name_of "$server" && echo "$agent-mcp-$server|$NAME server"; done
     [ "$OS" = linux ] || echo "$agent-open-design|Open Design server"
     echo "$agent-plugins|Plugins"
     [ "$agent" = codex ] && echo "codex-plugins-hook|Plugin hook"
@@ -986,12 +1100,13 @@ print_report() {
       title "$id"
       continue
     fi
-    label=$(printf '%-20s' "$label")
-    case "$(state "$id")" in
-      ok) good "$label ${DIM}$(detail "$id")${RESET}" ;;
-      warn) warn "$label $(detail "$id")" ;;
-      wait) printf '  %s· %s %s%s\n' "$DIM" "$label" "$(detail "$id")" "$RESET" ;;
-      *) bad "$label $(detail "$id")" ;;
+    printf -v label '%-20s' "$label"
+    load "$id"
+    case "$STATE" in
+      ok) good "$label ${DIM}$DETAIL${RESET}" ;;
+      warn) warn "$label $DETAIL" ;;
+      wait) printf '  %s· %s %s%s\n' "$DIM" "$label" "$DETAIL" "$RESET" ;;
+      *) bad "$label $DETAIL" ;;
     esac
   done <<EOF
 $("${1:-rows}")
@@ -1258,7 +1373,8 @@ use_claude_marketplace() {
 
 fix_claude_plugins() {
   local plugin
-  claude_missing_plugins >"$TMP/claude-missing-plugins"
+  list_claude_plugins >"$TMP/claude-plugins.json"
+  claude_missing_plugins "$TMP/claude-plugins.json" >"$TMP/claude-missing-plugins"
   while read -r plugin; do
     use_claude_marketplace "${plugin#*@}"
     # Local scope keeps the change out of the committed .claude/settings.json.
@@ -1266,9 +1382,9 @@ fix_claude_plugins() {
   done <"$TMP/claude-missing-plugins"
 }
 
-# Fill a blank value, or add the variable if the file doesn't have it.
+# env_fill <file> <name> <value>: fill a blank value, or add the variable if it isn't there.
 env_fill() {
-  [ -n "$(env_value "$1" "$2")" ] && return
+  [ -n "$(blank_env "$1" <<<"$2=")" ] || return 0
   awk -v key="$2" -v value="$3" '
     index($0, key "=") == 1 { print key "=" value; done = 1; next }
     { print }
@@ -1627,14 +1743,21 @@ fill_env_files() {
 
 # newer <a> <b>: is version a higher than version b?
 newer() {
-  awk -v a="$1" -v b="$2" 'BEGIN {
-    n = split(a, x, "."); m = split(b, y, ".")
-    for (i = 1; i <= (n > m ? n : m); i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 > y[i] + 0)
-    exit 1
-  }'
+  local a b i IFS=.
+  # shellcheck disable=SC2206
+  a=($1) b=($2)
+  for ((i = 0; i < ${#a[@]} || i < ${#b[@]}; i++)); do
+    # 10# because 08 would otherwise be read as a wrong octal number.
+    if ((10#${a[i]:-0} != 10#${b[i]:-0})); then ((10#${a[i]:-0} > 10#${b[i]:-0})) && return 0 || return 1; fi
+  done
+  return 1
 }
 
-first_version() { grep -oE '[0-9]+(\.[0-9]+)+' | head -1; }
+first_version() {
+  local text
+  IFS= read -r -d '' text
+  [[ $text =~ [0-9]+(\.[0-9]+)+ ]] && echo "${BASH_REMATCH[0]}"
+}
 fetch() { curl -fsSL --max-time 15 "$1" 2>/dev/null; }
 
 # json_at <url> <path>: one value from a JSON page, such as versions.stable.
@@ -1642,7 +1765,7 @@ json_at() {
   fetch "$1" | node -e '
     const page = JSON.parse(require("fs").readFileSync(0, "utf8"));
     console.log(process.argv[1].split(".").reduce((value, key) => value?.[key], page) ?? "");
-  ' "$2" 2>/dev/null | tr -d '\r'
+  ' "$2" 2>/dev/null
 }
 
 # How a tool was installed, because only that can update it.
@@ -1688,7 +1811,7 @@ check_tool_update() {
     put "update-$tool" warn "not installed; run dev setup"
     return
   fi
-  have=$(limit 20 "$bin" --version 2>/dev/null | first_version)
+  if [ "$tool" = node ]; then have=${NODE_VERSION#v}; else have=$(limit 20 "$bin" --version 2>/dev/null | first_version); fi
   if [ "$tool" = node ] && [ "${have%%.*}" != "$NODE_MAJOR" ]; then
     put update-node warn "$have; the project uses $NODE_MAJOR, so run dev setup"
     return
@@ -1715,8 +1838,9 @@ check_tool_update() {
 
 # Plugins from .claude/settings.json, one line per installed copy:
 # <plugin> <scope> <version> <address of the plugin.json the team uses>
+# Takes the file that list_claude_plugins was saved to.
 installed_claude_plugins() {
-  limit 30 claude plugin list --json 2>/dev/null | node -e '
+  node -e '
     const fs = require("fs");
     const path = require("path");
     const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
@@ -1736,13 +1860,15 @@ installed_claude_plugins() {
       const url = `https://raw.githubusercontent.com/${repo}/${ref}/${path.posix.normalize(folder ?? "")}/.claude-plugin/plugin.json`;
       console.log(p.id, p.scope, p.version, known ? url : "unknown");
     }
-  ' 2>/dev/null | tr -d '\r'
+  ' <"$1" 2>/dev/null
 }
 
 check_claude_plugin_updates() {
   local plugin scope have url latest outdated="" unknown=""
   has claude || { put update-claude-plugins warn "Claude Code isn't installed; run dev setup" && return; }
-  if [ -n "$(claude_missing_plugins)" ]; then
+  # Not the file that check_claude uses, which can run at the same time.
+  list_claude_plugins >"$TMP/plugins-to-update.json"
+  if [ -n "$(claude_missing_plugins "$TMP/plugins-to-update.json")" ]; then
     put update-claude-plugins todo "some of the team's plugins are missing"
     return
   fi
@@ -1756,7 +1882,7 @@ check_claude_plugin_updates() {
       echo "$plugin $scope" >>"$TMP/update-claude-plugin-list"
     fi
   done <<EOF
-$(installed_claude_plugins)
+$(installed_claude_plugins "$TMP/plugins-to-update.json")
 EOF
   if [ -n "$outdated" ]; then
     put update-claude-plugins todo "$outdated"
@@ -1813,8 +1939,9 @@ update_rows() {
   echo "update-uv|uv (Python)"
   echo "update-gh|GitHub CLI"
   for agent in $AGENTS; do
-    echo "update-$agent|$(agent_name "$agent")"
-    [ "$agent" = cursor ] || echo "update-$agent-plugins|$(agent_name "$agent") plugins"
+    name_of "$agent"
+    echo "update-$agent|$NAME"
+    [ "$agent" = cursor ] || echo "update-$agent-plugins|$NAME plugins"
   done
   echo "This project"
   echo "update-code|Code"
@@ -2291,7 +2418,8 @@ finished() {
 while [ $# -gt 0 ]; do
   case "$1" in
     --agent | --agents)
-      AGENTS=$(printf '%s' "${2:-}" | tr ',' ' ')
+      AGENTS=${2:-}
+      AGENTS=${AGENTS//,/ }
       [ -n "$AGENTS" ] || { bad "--agent needs a value: claude, codex or cursor" && finished 2; }
       for agent in $AGENTS; do
         case " $ALL_AGENTS " in *" $agent "*) ;; *) bad "Unknown agent: $agent. Use claude, codex or cursor." && finished 2 ;; esac

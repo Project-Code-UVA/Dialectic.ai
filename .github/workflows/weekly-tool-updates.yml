@@ -1,6 +1,5 @@
-# Dependabot for the tools Dependabot can't read: skills, pinned MCP servers, the Claude
-# Code and Codex plugins and the Supabase CLI. Opens one PR a week, or updates the one
-# that's open.
+# Dependabot for the versions Dependabot can't read; scripts/bump-shared-tools.py lists them.
+# Opens one PR a week, or updates the one that's open.
 # Runs at the same time as .github/dependabot.yml: Friday 11:51 PM Eastern in winter,
 # 12:51 AM Saturday in summer. Keep the two in step.
 #
@@ -31,10 +30,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version-file: web/package.json
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.14"
+          python-version-file: api/.python-version
       - id: patch
         run: |
           mkdir "$RUNNER_TEMP/patch"
