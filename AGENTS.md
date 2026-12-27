@@ -14,11 +14,11 @@ side the evidence supports. Web app first, mobile later.
 
 ## Layout and commands
 
-- `web/`: Next.js 16, React 19, strict TypeScript, Tailwind CSS 4. Run from `web/`:
+- `web/`: Next.js, React, strict TypeScript, Tailwind CSS. Run from `web/`:
   `npm install`, `npm run dev`, `npm run lint`, `npm run typecheck`, `npm test`,
   `npm run format`, `npm run build`. Before changing Next.js code, read the guide in
   `web/node_modules/next/dist/docs/` (see `web/AGENTS.md`; `next dev` rewrites it, keep it).
-- `api/`: FastAPI and PydanticAI on Python 3.14, managed by uv. Run from `api/`:
+- `api/`: FastAPI and PydanticAI, managed by uv. Run from `api/`:
   `uv sync`, `uv run uvicorn app.main:app --reload`, `uv run pytest`,
   `uv run ruff check .`, `uv run ruff format .`.
 - `supabase/`: database migrations. New one, from the repo root:
@@ -52,6 +52,8 @@ If a skill or plugin says otherwise, this file wins.
 - Never connect AI tools to the production database.
 - Read AI models from settings (`CLAIM_MODEL`, `ANALYSIS_MODEL`); never hardcode a provider.
 - Don't edit generated files by hand (see "AI tooling" below).
+- Don't write version numbers in docs, or a second time in code or CI: read them from the file
+  that sets them ("Updating shared versions" in `docs/ai/README.md`).
 
 ## When to ask
 

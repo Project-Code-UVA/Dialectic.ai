@@ -59,6 +59,8 @@ scripts/sync-mcp.py            Generates the three MCP configs; --check mode for
 scripts/setup-ai.py            One-time setup: skills symlink, .gitignore, .gitattributes
 dev.sh                         Setup, status, sign-in, start and check commands
 scripts/test_dev_sh.py         Tests for dev.sh
+scripts/bump-shared-tools.py   Moves the shared versions Dependabot can't read
+scripts/check-rls.sql          Fails CI if the Supabase Data API could reach any data
 scripts/check-ci-wiring.py     Fails CI if a job isn't covered by the ci-passed gate
 .github/workflows/ci.yml       All PR checks, plus the ci-passed gate
 
@@ -100,8 +102,9 @@ this section and the "First-use steps" below. It reads the server list from
 `.cursor/settings.json` and `.ai/codex-plugins.json`, so new ones are picked up without
 changing the script. The manual steps are here in case it can't.
 
-Everyone needs Node.js 24, Python 3 and [uv](https://docs.astral.sh/uv/). On Mac/Linux
-the Python command is `python3`; on Windows it is `python` (or `py`).
+Everyone needs Node.js (the version under `engines` in `web/package.json`), Python 3 and
+[uv](https://docs.astral.sh/uv/). On Mac/Linux the Python command is `python3`; on Windows it
+is `python` (or `py`).
 
 **Mac / Linux:** `python3 scripts/setup-ai.py`, then `python3 scripts/sync-mcp.py`.
 
@@ -124,7 +127,7 @@ All shared servers live in `.ai/mcp.servers.json`.
 
 | Server       | What it reaches                                      | Claude Code | Cursor    | Codex     |
 | ------------ | ---------------------------------------------------- | ----------- | --------- | --------- |
-| `playwright` | A local browser; pinned to `@playwright/mcp@0.0.88`  | generated   | generated | generated |
+| `playwright` | A local browser; pinned to one version               | generated   | generated | generated |
 | `vercel`     | Your Vercel account; can read and write              | generated   | generated | generated |
 | `supabase`   | Only the dev project, read-only                      | generated   | generated | generated |
 | `render`     | Your Render workspace; can read and write            | generated   | generated | generated |
@@ -261,13 +264,22 @@ whole team to a newer version is a PR, and two of them open by themselves every 
 - **Dependabot:** web and API packages, and GitHub Actions.
 - **The "Weekly tool updates" workflow:** skills (`skills-lock.json`), MCP servers pinned to
   an `npx` or `uvx` package version (`.ai/mcp.servers.json`), Claude Code plugins
-  (`.claude/settings.json`), Codex plugins (`.ai/codex-plugins.json`) and the Supabase CLI
-  (`supabase/.cli-version`). Run it any time from the Actions tab, or run
+  (`.claude/settings.json`), Codex plugins (`.ai/codex-plugins.json`), the Supabase CLI
+  (`supabase/.cli-version`), Render's Python patch version (`render.yaml`) and the nvm that
+  `dev setup` installs (`dev.sh`). Run it any time from the Actions tab, or run
   `python3 scripts/bump-shared-tools.py` to make the same changes in your branch.
 
 Click **Approve workflows** on the second kind, because GitHub doesn't start CI on it
 otherwise. Read what changed before merging: skills and plugins run with your agent's full
 permissions.
+
+Two versions only move when someone decides to. Each is set in one file that everything else
+reads:
+
+- **Node.js:** `engines` in `web/package.json`. CI, Vercel and `dev.sh` read it. Move
+  `@types/node` to the same major version in that PR.
+- **Python:** `api/.python-version`. CI, uv and the weekly workflow read it. Change
+  `requires-python` in `api/pyproject.toml` and `PYTHON_VERSION` in `render.yaml` in that PR.
 
 ## Known quirks
 
@@ -284,10 +296,12 @@ permissions.
 - `wire-config`: every job in `ci.yml` is listed in `ci-passed.needs`, and no other
   workflow runs on pull requests (`uv run scripts/check-ci-wiring.py`).
 - `dev-script`, `dev-script-windows`: test `dev.sh` with fake tools and accounts, on the
-  bash version macOS ships and on Windows.
-- `web`, `api`, `db`: lint, typecheck, format, tests and build for each part of the app;
-  `db` applies all migrations to a throwaway Supabase, and checks row-level security and
-  the order of new migrations.
+  bash version macOS ships and on Windows. Several machines each run a share of the tests:
+  `python3 scripts/test_dev_sh.py 2/4` runs the second quarter.
+- `web`, `api`: lint, typecheck, format, tests and build. `web` runs them at the same time.
+- `db`: applies all migrations to a throwaway Supabase, and checks row-level security and
+  the order of new migrations. On a PR that changes nothing it reads, it stops early, because
+  `main` already has that result. It always runs in full on `main`.
 - `ci-passed`: succeeds only if every job above succeeded. The "Main PR Ruleset" requires
   only this check, so a new job is enforced as soon as it is added to `needs`.
 

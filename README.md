@@ -54,13 +54,13 @@ it will change and asks first. It only changes your computer, never a file the t
 
 | What                                                                | Which version you get                                    |
 | ------------------------------------------------------------------- | -------------------------------------------------------- |
-| Node.js, uv, GitHub CLI, your coding agents and Claude Code plugins | The newest stable one (Node.js stays on 24)              |
+| Node.js, uv, GitHub CLI, your coding agents and Claude Code plugins | The newest stable one (Node.js: the newest of the project's major version) |
 | Web and API packages, Codex plugins, skills, MCP servers            | The one in the repo, so all of us have the same          |
 | The code itself                                                     | The newest `main`, if you're on `main`. Other branches are left alone |
 
 Shared versions change through two weekly PRs: Dependabot's for packages and GitHub Actions,
-and "Weekly tool updates" for skills, pinned MCP servers, Codex plugins and the
-Supabase CLI. Details: `docs/ai/README.md`.
+and "Weekly tool updates" for everything Dependabot can't read, such as skills, MCP servers
+and plugins. Details: `docs/ai/README.md`.
 
 ### Open Design
 
