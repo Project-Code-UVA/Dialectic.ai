@@ -28,6 +28,11 @@ change: skills run with full agent permissions. Skills written for this repo, or
 and changed (`grill-me`, `add-shared-tool`), stay out of the lock so an update can
 never overwrite them.
 
+Every skill that came from someone else has its license in `.agents/licenses/<skill>.txt`,
+because the licenses require us to keep that text with our copy. They aren't in the skill's
+own folder because updates replace that folder. The weekly PR keeps them current. After
+adding a skill, run `python3 scripts/bump-shared-tools.py --licenses`.
+
 Plugins are different per tool:
 
 - **Claude Code** can load plugins straight from the committed `.claude/settings.json`.
@@ -58,6 +63,7 @@ scripts/check-ci-wiring.py     Fails CI if a job isn't covered by the ci-passed 
 .github/workflows/ci.yml       All PR checks, plus the ci-passed gate
 
 .agents/skills/<name>/SKILL.md Shared skills (Codex and Cursor read this directly)
+.agents/licenses/<name>.txt    Licenses of the skills we got from others
 skills-lock.json               Source and commit of skills installed with `npx skills add`
 .claude/skills                 Symlink -> ../.agents/skills (so Claude Code finds them)
 .claude/settings.json          Claude team permissions, hooks and plugins

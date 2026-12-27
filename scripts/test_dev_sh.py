@@ -25,6 +25,7 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -239,6 +240,7 @@ WINDOWS_TESTS = {
     "SharedToolTests.test_finds_added_tools",
     "SharedToolTests.test_finds_the_tools_in_this_repo",
     "SharedToolTests.test_names_the_keys_a_server_needs",
+    "SharedToolTests.test_weekly_updater_keeps_licenses",
     "SharedToolTests.test_weekly_updater_moves_every_pinned_tool",
     "StatusTests.test_broken_skills_link",
     "StatusTests.test_no_push_access",
@@ -710,11 +712,58 @@ class SharedToolTests(DevShTest):
         _, out = self.dev("status", "--agent", "claude")
         self.assertRegex(out, r"✘ Playwright server +needs your approval")
 
-    def test_weekly_updater_moves_every_pinned_tool(self):
+    def load_updater(self):
         spec = importlib.util.spec_from_file_location("bump", ROOT / "scripts/bump-shared-tools.py")
         bump = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(bump)
         bump.ROOT = self.repo
+        return bump
+
+    def test_every_outside_skill_has_its_license(self):
+        lock = json.loads((ROOT / "skills-lock.json").read_text(encoding="utf-8"))["skills"]
+        missing = [name for name in lock if not (ROOT / f".agents/licenses/{name}.txt").exists()]
+        self.assertEqual(missing, [], "Run: python3 scripts/bump-shared-tools.py --licenses")
+
+    def test_weekly_updater_keeps_licenses(self):
+        bump = self.load_updater()
+        pages = {
+            "acme/one/c1/LICENSE": "One\r\n",
+            "acme/one/c1/NOTICE.md": "Notice",
+            "acme/many/c2/LICENSE": "Whole repo",
+            "acme/many/c2/tidy/LICENSE.md": "Tidy only",
+        }
+
+        def page(url):
+            path = url.removeprefix("https://raw.githubusercontent.com/")
+            if path not in pages:
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO())
+            return contextlib.nullcontext(io.BytesIO(pages[path].encode()))
+
+        bump.open_url = page
+        skills = {
+            "one": {"source": "acme/one", "commit": "c1", "skillPath": "skills/one/SKILL.md"},
+            "tidy": {"source": "acme/many", "commit": "c2", "skillPath": "tidy/skills/tidy/SKILL.md"},
+            "none": {"source": "acme/none", "commit": "c3", "skillPath": "SKILL.md"},
+        }
+        self.write_tools({"skills-lock.json": {"skills": skills}})
+        folder = self.repo / ".agents/licenses"
+        shutil.rmtree(folder)
+        folder.mkdir()
+        (self.repo / ".agents/skills/ours").mkdir()
+        for name in ("one", "tidy"):
+            (self.repo / ".agents/skills" / name).mkdir()
+        for name in ("ours", "gone", "tidy"):
+            (folder / f"{name}.txt").write_text("Old", encoding="utf-8")
+
+        out = "\n".join(bump.bump_licenses())
+        for line in ("`gone`: removed", "`one`: added", "`tidy`: **changed", "`none`: **none found"):
+            self.assertIn(line, out)
+        self.assertEqual({file.name: file.read_bytes() for file in folder.iterdir()}, {
+            "one.txt": b"One\n\nNotice\n", "ours.txt": b"Old", "tidy.txt": b"Tidy only\n"})
+        self.assertEqual(len([*bump.bump_licenses()]), 1)  # only the missing one is left to say
+
+    def test_weekly_updater_moves_every_pinned_tool(self):
+        bump = self.load_updater()
         bump.npm_latest = {"@playwright/mcp": "0.0.1", "acme-mcp": "2.0.0"}.__getitem__
         bump.pypi_latest = {"acme-py": "3.1"}.__getitem__
         newest = {"michael-denyer/pstack-claude": "v1.0.3", "acme/tidy": f"v{CODEX_PSTACK}"}

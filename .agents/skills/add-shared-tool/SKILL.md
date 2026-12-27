@@ -44,7 +44,9 @@ Do not touch `.claude/skills`; it is a symlink to `.agents/skills`.
 It lands in `.agents/skills/` and the CLI records its source, commit and hash in
 `skills-lock.json`. Never edit that file by hand. Leave the installed files exactly as
 they are; `npx skills ls` should show it as tracked, not modified. Read the skill before
-committing: skills run with full agent permissions.
+committing: skills run with full agent permissions. Then run
+`python3 scripts/bump-shared-tools.py --licenses`, which saves its license in
+`.agents/licenses/`. If it finds none, tell the user: we may not be allowed to use the skill.
 
 **Written for this repo (or a third-party skill you need to change):**
 1. Create or edit `.agents/skills/<skill-name>/SKILL.md`. Frontmatter: only `name` and
@@ -52,7 +54,8 @@ committing: skills run with full agent permissions.
 2. Scripts inside a skill must be Python or Node, not bash, so they run on Windows.
 3. If it came from a tracked skill, copy your edited folder somewhere safe, run
    `npx skills remove <name> -y` (deletes the files and its lock entry), then put your
-   copy back. An update can then never overwrite your version.
+   copy back. An update can then never overwrite your version. Keep its
+   `.agents/licenses/<name>.txt`.
 
 ## A Claude Code plugin (Claude Code only)
 
