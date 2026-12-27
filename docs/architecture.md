@@ -105,9 +105,11 @@ WebSocket connections a live debate needs (browser audio in, claims and fact-che
 - Migrations live in `supabase/migrations/`. Agents write them; the `supabase` and
   `supabase-postgres-best-practices` skills cover the format.
 - Every PR: the `db` CI job applies all migrations to a throwaway Supabase on the CI
-  runner and lints them. It fails if a table has no row-level security or has a policy, or
-  if a new migration is older than one on `main`, because Supabase won't deploy those out of
-  order. The error says how to fix it. No secrets, no hosted database.
+  runner and lints them. It fails if the Data API could reach anything: a table without
+  row-level security or with a policy, or a view, materialized view or `security definer`
+  function that gets around it. It also fails if a new migration is older than one on
+  `main`, because Supabase won't deploy those out of order. The error says how to fix it. No
+  secrets, no hosted database.
 - Keep one migration file per PR and edit it freely until it merges: CI rebuilds the
   database from scratch each time. After that it's final, and the next change is a new file.
 - Merge to `main`: `.github/workflows/db-deploy.yml` pushes new migrations to the dev

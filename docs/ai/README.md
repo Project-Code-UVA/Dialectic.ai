@@ -31,7 +31,8 @@ never overwrite them.
 Plugins are different per tool:
 
 - **Claude Code** can load plugins straight from the committed `.claude/settings.json`.
-  `dev setup` installs them.
+  `dev setup` installs them. `ref` in that file pins each source to one reviewed commit, and
+  `dev update` moves people to it.
 - **Codex** installs plugins per person, for all of their projects. The ones the team uses
   are listed in `.ai/codex-plugins.json`, and `./dev.sh setup` installs them.
 - **Cursor** project plugins are listed in `.cursor/settings.json`. After a pull,
@@ -118,7 +119,7 @@ All shared servers live in `.ai/mcp.servers.json`.
 | Server       | What it reaches                                      | Claude Code | Cursor    | Codex     |
 | ------------ | ---------------------------------------------------- | ----------- | --------- | --------- |
 | `playwright` | A local browser; pinned to `@playwright/mcp@0.0.88`  | generated   | generated | generated |
-| `vercel`     | Your Vercel account                                  | generated   | generated | generated |
+| `vercel`     | Your Vercel account; can read and write              | generated   | generated | generated |
 | `supabase`   | Only the dev project, read-only                      | generated   | generated | generated |
 | `render`     | Your Render workspace; can read and write            | generated   | generated | generated |
 
@@ -139,10 +140,10 @@ the change gets reviewed. The Supabase URL is scoped with `project_ref` and
 types, but every schema change goes through `supabase/migrations/` (see
 `docs/architecture.md`). Never add the production project here.
 
-Unlike the read-only Supabase server, `render` can write: it can update a service's
-environment variables (replacing the whole set), trigger deploys and create services or
-databases. It can't delete anything. Use it to read logs, metrics and deploy status, and
-make a change only when you mean to.
+Unlike the read-only Supabase server, `render` and `vercel` can write. Changing a Render
+environment variable also redeploys the service, and Vercel's tools include domains,
+firewall settings and purchases. Agents read freely and ask before they change anything
+(see "When to ask" in `AGENTS.md`).
 
 Render's OAuth has no dynamic client registration, so the entry uses `oauth_client_ids`:
 the public client ID Render registered for each tool (`claude`, `cursor`, `codex`), the
@@ -194,7 +195,7 @@ None of pstack's skills are copied into this repo. Each tool installs it as a pl
 | Tool        | Edition                                                | By hand                                                                                                                      |
 | ----------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
 | Cursor      | Official, `pstack` from Cursor's marketplace           | Open this repo in Cursor. It downloads the plugins in `.cursor/settings.json`.                                               |
-| Claude Code | Official, `pstack@cursor-plugins` from `cursor/plugins` | `claude plugin marketplace add cursor/plugins`, then `claude plugin install pstack@cursor-plugins --scope local`             |
+| Claude Code | Official, `pstack@cursor-plugins` from `cursor/plugins` | `dev setup`, because the version is a commit in `.claude/settings.json`                                                       |
 | Codex       | Community port, `pstack@pstack-claude` from `michael-denyer/pstack-claude` | `codex plugin marketplace add michael-denyer/pstack-claude --ref v1.0.2`, then `codex plugin add pstack@pstack-claude` |
 
 Cursor doesn't make a Codex edition. We chose this port over `Aqua-123/pstack-for-codex`
@@ -206,8 +207,10 @@ Its instructions are rewritten for Codex's own tools and models.
   `/hooks` in Codex.
 - **Subagents.** Codex plugins can't register subagent types, so the port's skills start an
   ordinary Codex subagent and give it pstack's instructions.
-- **Updating.** Codex stays on the version in `.ai/codex-plugins.json`. To move the team to a
-  new release, read its changes, edit `ref`, and have everyone run `./dev.sh setup`.
+- **Updating.** Claude Code stays on the commit in `.claude/settings.json`, and Codex on the
+  version in `.ai/codex-plugins.json`. The weekly PR moves both. After it merges, everyone
+  runs `dev update`. Cursor has no way to pin a plugin: it gets each update once Cursor's own
+  team has reviewed it.
 - **Two copies.** If you already had another pstack in Codex, its skills show up twice.
   Setup offers to remove it.
 
@@ -251,8 +254,9 @@ whole team to a newer version is a PR, and two of them open by themselves every 
 
 - **Dependabot:** web and API packages, and GitHub Actions.
 - **The "Weekly tool updates" workflow:** skills (`skills-lock.json`), MCP servers pinned to
-  an `npx` or `uvx` package version (`.ai/mcp.servers.json`), Codex plugins (`.ai/codex-plugins.json`) and the Supabase
-  CLI (`supabase/.cli-version`). Run it any time from the Actions tab, or run
+  an `npx` or `uvx` package version (`.ai/mcp.servers.json`), Claude Code plugins
+  (`.claude/settings.json`), Codex plugins (`.ai/codex-plugins.json`) and the Supabase CLI
+  (`supabase/.cli-version`). Run it any time from the Actions tab, or run
   `python3 scripts/bump-shared-tools.py` to make the same changes in your branch.
 
 Click **Approve workflows** on the second kind, because GitHub doesn't start CI on it

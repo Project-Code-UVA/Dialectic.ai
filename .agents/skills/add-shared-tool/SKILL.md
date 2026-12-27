@@ -59,8 +59,9 @@ committing: skills run with full agent permissions.
 1. In `.claude/settings.json`, add the marketplace under `extraKnownMarketplaces`
    (keyed by the marketplace's own name) and the plugin under `enabledPlugins` as
    `"plugin-name@marketplace-name": true`. Example:
-   `"extraKnownMarketplaces": {"acme": {"source": {"source": "github", "repo": "acme/plugins"}}}`
-   and `"enabledPlugins": {"formatter@acme": true}`.
+   `"extraKnownMarketplaces": {"acme": {"source": {"source": "github", "repo": "acme/plugins", "ref": "<commit>"}}}`
+   and `"enabledPlugins": {"formatter@acme": true}`. `ref` is the full SHA of the commit you
+   read, so nobody gets unreviewed changes. The weekly PR moves it.
 2. Codex and Cursor do not pick up Claude plugins (see their sections below). If the plugin
    ships skills or an MCP server worth sharing, add those via the sections above too.
 

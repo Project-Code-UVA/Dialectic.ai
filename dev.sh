@@ -1238,17 +1238,31 @@ offer_to_remove_extra_plugins() {
   done
 }
 
+# Point Claude Code at the version of a plugin source that .claude/settings.json asks for.
+use_claude_marketplace() {
+  local name=$1 source
+  source=$(node -e '
+    const { extraKnownMarketplaces = {} } = JSON.parse(require("fs").readFileSync(".claude/settings.json", "utf8"));
+    const { repo, ref } = extraKnownMarketplaces[process.argv[1]]?.source ?? {};
+    if (repo) console.log(ref ? `${repo}@${ref}` : repo);
+  ' "$name" | tr -d '\r')
+  [ -n "$source" ] || return 0
+  # Local scope keeps this out of the committed settings. Claude refuses if the person's own
+  # settings name another version. Always pass a scope to remove: without one it also edits
+  # the committed file.
+  if ! claude plugin marketplace add "$source" --scope local </dev/null >/dev/null 2>&1; then
+    claude plugin marketplace remove "$name" --scope user </dev/null >/dev/null 2>&1
+    run claude plugin marketplace add "$source" --scope local </dev/null
+  fi
+}
+
 fix_claude_plugins() {
-  local plugin repo
+  local plugin
   claude_missing_plugins >"$TMP/claude-missing-plugins"
   while read -r plugin; do
-    repo=$(node -e '
-      const s = JSON.parse(require("fs").readFileSync(".claude/settings.json", "utf8"));
-      console.log(s.extraKnownMarketplaces?.[process.argv[1]]?.source?.repo ?? "");
-    ' "${plugin#*@}" | tr -d '\r')
-    [ -n "$repo" ] && run claude plugin marketplace add "$repo" </dev/null
+    use_claude_marketplace "${plugin#*@}"
     # Local scope keeps the change out of the committed .claude/settings.json.
-    if run claude plugin install "$plugin" --scope local </dev/null; then good "$plugin installed"; else bad "$plugin didn't install"; fi
+    if run claude plugin install "$plugin" --scope local </dev/null; then good "$plugin installed"; else bad "$plugin didn't install. If Claude Code is old, run dev update first."; fi
   done <"$TMP/claude-missing-plugins"
 }
 
@@ -1700,7 +1714,7 @@ check_tool_update() {
 }
 
 # Plugins from .claude/settings.json, one line per installed copy:
-# <plugin> <scope> <version> <address of the newest plugin.json>
+# <plugin> <scope> <version> <address of the plugin.json the team uses>
 installed_claude_plugins() {
   limit 30 claude plugin list --json 2>/dev/null | node -e '
     const fs = require("fs");
@@ -1717,9 +1731,9 @@ installed_claude_plugins() {
         folder = read(path.join(home, "plugins/marketplaces", market, ".claude-plugin/marketplace.json"))
           .plugins.find((entry) => entry.name === name).source;
       } catch {}
-      const repo = extraKnownMarketplaces[market]?.source?.repo;
+      const { repo, ref = "HEAD" } = extraKnownMarketplaces[market]?.source ?? {};
       const known = repo && typeof folder === "string";
-      const url = `https://raw.githubusercontent.com/${repo}/HEAD/${path.posix.normalize(folder ?? "")}/.claude-plugin/plugin.json`;
+      const url = `https://raw.githubusercontent.com/${repo}/${ref}/${path.posix.normalize(folder ?? "")}/.claude-plugin/plugin.json`;
       console.log(p.id, p.scope, p.version, known ? url : "unknown");
     }
   ' 2>/dev/null | tr -d '\r'
@@ -1737,7 +1751,7 @@ check_claude_plugin_updates() {
     latest=$(json_at "$url" version)
     if [ -z "$latest" ]; then
       unknown="$unknown ${plugin%@*}"
-    elif newer "$latest" "$have"; then
+    elif [ "$latest" != "$have" ]; then
       outdated="${outdated:+$outdated, }${plugin%@*} $have to $latest"
       echo "$plugin $scope" >>"$TMP/update-claude-plugin-list"
     fi
@@ -1860,6 +1874,7 @@ update_claude_plugins() {
   fix_claude_plugins
   [ -f "$TMP/update-claude-plugin-list" ] || return
   while read -r plugin scope; do
+    use_claude_marketplace "${plugin#*@}"
     run claude plugin marketplace update "${plugin#*@}" </dev/null
     run claude plugin update "$plugin" --scope "$scope" </dev/null
   done <"$TMP/update-claude-plugin-list"

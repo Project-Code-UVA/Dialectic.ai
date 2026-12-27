@@ -11,6 +11,7 @@ Windows has no pseudo-terminal in Python, so the interactive tests are skipped t
 import contextlib
 import copy
 import importlib.util
+import io
 import itertools
 import json
 import os
@@ -37,6 +38,7 @@ LOGINS = ["vercel", "supabase", "render"]
 MAC = sys.platform == "darwin"
 HAS_OPEN_DESIGN = MAC or WINDOWS  # there is no Linux version of the app
 CODEX_PSTACK = "1.0.2"
+CLAUDE_PSTACK = "a" * 40  # the commit the team uses
 # The tools in the tests' copy of the repo. They match the fakes below, not the real repo, so
 # adding a tool to the project never breaks these tests. SharedToolTests reads the real files.
 TOOLS = {
@@ -50,7 +52,8 @@ TOOLS = {
         "pstack@pstack-claude": {"repo": "michael-denyer/pstack-claude", "ref": f"v{CODEX_PSTACK}", "hook": True},
     },
     ".claude/settings.json": {
-        "extraKnownMarketplaces": {"cursor-plugins": {"source": {"source": "github", "repo": "cursor/plugins"}}},
+        "extraKnownMarketplaces": {"cursor-plugins": {"source": {
+            "source": "github", "repo": "cursor/plugins", "ref": CLAUDE_PSTACK}}},
         "enabledPlugins": {"pstack@cursor-plugins": True},
     },
     ".cursor/settings.json": {"plugins": {"cursor-team-kit": {"enabled": True}, "pstack": {"enabled": True}}},
@@ -72,7 +75,11 @@ case "$*" in
   "mcp login "*) [ -f "$S/claude-trust" ] && touch "$S/claude-$3" ;;
   "plugin list --json")
     if [ -f "$S/claude-plugin" ]; then echo "[{\"id\":\"pstack@cursor-plugins\",\"scope\":\"user\",\"enabled\":true,\"version\":\"$(cat "$S/claude-plugin")\"}]"; else echo "[]"; fi ;;
-  "plugin marketplace add "*) touch "$S/claude-market" ;;
+  "plugin marketplace add cursor/plugins@"*" --scope local")
+    # Like the real one: refuses when the person's own settings name another version.
+    [ ! -f "$S/claude-own-market" ] || exit 1
+    echo "${4#*@}" >"$S/claude-market" ;;
+  "plugin marketplace remove cursor-plugins --scope user") rm "$S/claude-own-market" ;;
   "plugin install "*) [ -f "$S/claude-market" ] && echo 1.0.0 >"$S/claude-plugin" ;;
   "mcp remove --scope "*" open-design") ;;
   "mcp add --scope user open-design -e ELECTRON_RUN_AS_NODE=1 -- "*)
@@ -194,7 +201,7 @@ case "$url" in
   https://registry.npmjs.org/-/package/@openai/codex/dist-tags) echo "{\"latest\":\"$(latest codex 9.9.9)\"}" ;;
   https://cursor.com/install) echo "DOWNLOAD_URL=https://downloads.cursor.com/lab/$(latest cursor 2099.01.01)-abc/x" ;;
   https://formulae.brew.sh/api/cask/claude-code.json) echo "{\"version\":\"$(latest claude 9.9.9)\"}" ;;
-  https://raw.githubusercontent.com/cursor/plugins/HEAD/harness/claude/.claude-plugin/plugin.json) echo "{\"version\":\"$(latest plugin 1.0.0)\"}" ;;
+  https://raw.githubusercontent.com/cursor/plugins/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/harness/claude/.claude-plugin/plugin.json) echo "{\"version\":\"$(latest plugin 1.0.0)\"}" ;;
   *) echo "unexpected: curl $*" >&2; exit 22 ;;
 esac
 """,
@@ -730,6 +737,25 @@ class SharedToolTests(DevShTest):
         plugins = json.loads(text[".ai/codex-plugins.json"])
         self.assertEqual([p["ref"] for p in plugins.values()], ["v1.0.3", f"v{CODEX_PSTACK}"])
 
+        # Claude Code plugins are pinned to a commit, and move only when their own version does.
+        versions = {"a": "1.0.0", "b": "1.0.0", "c": "1.1.0"}
+
+        def page(url):
+            commit, path = url.split("cursor/plugins/")[1].split("/", 1)
+            found = {
+                ".claude-plugin/marketplace.json": {"plugins": [{"name": "pstack", "source": "./harness/claude"}]},
+                "harness/claude/.claude-plugin/plugin.json": {"version": versions[commit[0]]},
+            }[path]
+            return contextlib.nullcontext(io.StringIO(json.dumps(found)))
+
+        bump.open_url = page
+        for newest_commit, moved in (("b" * 40, 0), ("c" * 40, 1)):
+            bump.head_commit = {"cursor/plugins": newest_commit}.__getitem__
+            self.assertEqual(len([*bump.bump_claude_plugins()]), moved)
+        settings = json.loads((self.repo / ".claude/settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(settings["extraKnownMarketplaces"]["cursor-plugins"]["source"]["ref"], "c" * 40)
+        self.assertEqual(settings["enabledPlugins"], {"pstack@cursor-plugins": True})
+
         # Nothing pinned at all is fine too.
         self.write_tools({".ai/mcp.servers.json": {"servers": {}}})
         self.assertEqual([*bump.bump_mcp_servers()], [])
@@ -885,6 +911,19 @@ class UpdateTests(DevShTest):
             f"codex plugin marketplace add michael-denyer/pstack-claude --ref v{CODEX_PSTACK}",
             "codex plugin add pstack@pstack-claude"])
         self.assertIn("You're up to date.", out)
+        self.assertEqual(self.tracked_changes(), "")
+
+    def test_moves_claude_plugins_to_the_team_version(self):
+        self.ready_machine("claude")
+        self.git("push", "-q", "origin", "main")
+        # Added by hand without a version, and already newer than the team's.
+        self.mark("claude-own-market")
+        (self.state / "claude-plugin").write_text("1.2.0")
+        self.latest(plugin="1.1.0")
+        code, out = self.dev("update", "--agent", "claude", "--yes")
+        self.assertEqual(code, 0, out)
+        self.assertIn("pstack 1.2.0 to 1.1.0", out)
+        self.assertEqual((self.state / "claude-market").read_text().strip(), CLAUDE_PSTACK)
         self.assertEqual(self.tracked_changes(), "")
 
     def test_uses_homebrew_for_what_homebrew_installed(self):
