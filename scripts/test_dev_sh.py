@@ -720,9 +720,15 @@ class SharedToolTests(DevShTest):
         return bump
 
     def test_every_outside_skill_has_its_license(self):
+        licenses = ROOT / ".agents/licenses"
+        ours = re.findall(r"^- `([\w-]+)`$", (licenses / "README.md").read_text(encoding="utf-8"), re.M)
         lock = json.loads((ROOT / "skills-lock.json").read_text(encoding="utf-8"))["skills"]
-        missing = [name for name in lock if not (ROOT / f".agents/licenses/{name}.txt").exists()]
-        self.assertEqual(missing, [], "Run: python3 scripts/bump-shared-tools.py --licenses")
+        missing = [
+            path.parent.name for path in sorted((ROOT / ".agents/skills").glob("*/SKILL.md"))
+            if not (licenses / f"{path.parent.name}.txt").exists()
+            and (path.parent.name in lock or path.parent.name not in ours)
+        ]
+        self.assertEqual(missing, [], "These skills have no license. See .agents/licenses/README.md")
 
     def test_weekly_updater_keeps_licenses(self):
         bump = self.load_updater()

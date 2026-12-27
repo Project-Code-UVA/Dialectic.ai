@@ -30,8 +30,8 @@ never overwrite them.
 
 Every skill that came from someone else has its license in `.agents/licenses/<skill>.txt`,
 because the licenses require us to keep that text with our copy. They aren't in the skill's
-own folder because updates replace that folder. The weekly PR keeps them current. After
-adding a skill, run `python3 scripts/bump-shared-tools.py --licenses`.
+own folder because updates replace that folder. The weekly PR keeps them current, and CI
+fails if one is missing. `.agents/licenses/README.md` says what to do for each kind of skill.
 
 Plugins are different per tool:
 

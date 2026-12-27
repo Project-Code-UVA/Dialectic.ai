@@ -54,8 +54,10 @@ committing: skills run with full agent permissions. Then run
 2. Scripts inside a skill must be Python or Node, not bash, so they run on Windows.
 3. If it came from a tracked skill, copy your edited folder somewhere safe, run
    `npx skills remove <name> -y` (deletes the files and its lock entry), then put your
-   copy back. An update can then never overwrite your version. Keep its
-   `.agents/licenses/<name>.txt`.
+   copy back. An update can then never overwrite your version.
+4. If any of it came from someone else, save their license as `.agents/licenses/<name>.txt`,
+   or keep the one that's there. If we wrote all of it, add the skill to the "Written by us"
+   list in `.agents/licenses/README.md`. Ask the user if you can't tell.
 
 ## A Claude Code plugin (Claude Code only)
 
