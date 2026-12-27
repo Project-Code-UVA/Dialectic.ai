@@ -63,6 +63,7 @@ jobs:
   dev-script:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         part: [1/2, 2/2]
     steps:
@@ -81,6 +82,7 @@ jobs:
   dev-script-windows:
     runs-on: windows-latest
     strategy:
+      fail-fast: false
       matrix:
         part: [1/4, 2/4, 3/4, 4/4]
     steps:

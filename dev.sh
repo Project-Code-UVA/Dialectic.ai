@@ -601,15 +601,15 @@ cursor_editor_dir() {
 }
 
 check_cursor() {
-  local bin server line editor found plugin missing=""
+  local bin server line editor folders plugin missing=""
   bin=$(agent_bin cursor)
   # The app and the terminal version share one plugin folder.
   if ! has node; then
     put cursor-plugins wait "after Node.js is installed"
   else
     while read -r plugin; do
-      found=("$HOME/.cursor/plugins/cache"/*/"$plugin"/*/)
-      [ -d "${found[0]}" ] || missing="$missing $plugin"
+      folders=("$HOME/.cursor/plugins/cache"/*/"$plugin"/*/)
+      [ -d "${folders[0]}" ] || missing="$missing $plugin"
     done <"$TMP/cursor-plugin-names"
     if [ -n "$missing" ]; then
       put cursor-plugins todo "not downloaded yet:$missing"
@@ -647,8 +647,8 @@ check_cursor() {
   missing=""
   editor=$(cursor_editor_dir)
   for server in $(servers_for cursor); do
-    found=("$editor"/project-*-"$server")
-    if [ -z "$editor" ] || [ ! -d "${found[0]}" ] || [ -f "${found[0]}/STATUS.md" ]; then
+    folders=("$editor"/project-*-"$server")
+    if [ -z "$editor" ] || [ ! -d "${folders[0]}" ] || [ -f "${folders[0]}/STATUS.md" ]; then
       missing="$missing $(service_name "$server")"
     fi
   done
