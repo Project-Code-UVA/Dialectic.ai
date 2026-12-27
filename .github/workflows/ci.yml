@@ -198,9 +198,22 @@ jobs:
         if: steps.changed.outputs.db
         run: psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f scripts/check-rls.sql
 
+  # Fails a PR that adds or updates a web, API or GitHub Actions package to a version with a
+  # known security hole. If there's no fixed version and the hole can't affect us, add its
+  # GHSA id under `allow-ghsas` with a comment that says why.
+  dependency-review:
+    runs-on: ubuntu-latest
+    steps:
+      # It compares a PR with `main`, so there is nothing to do on `main` itself.
+      - if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@v5.0.1
+        with:
+          fail-on-scopes: runtime, development, unknown
+          show-patched-versions: true
+
   ci-passed:
     if: always()
-    needs: [ai-config, dev-script, dev-script-windows, wire-config, web, api, db]
+    needs: [ai-config, dev-script, dev-script-windows, wire-config, web, api, db, dependency-review]
     runs-on: ubuntu-latest
     steps:
       - name: All required jobs succeeded
