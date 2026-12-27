@@ -79,7 +79,8 @@ Ask first, and say exactly what will change, unless the person already asked for
 ## AI tooling
 
 - To add a shared MCP server, skill, or plugin for any of the tools, use the `add-shared-tool` skill.
-- Shared skills live in `.agents/skills/`. Add or change them there only.
+- Shared skills live in `.agents/skills/`. Add or change them there only. Every skill, however
+  it's added, needs its license in `.agents/licenses/` or a line in that folder's `README.md`.
 - MCP servers are defined once in `.ai/mcp.servers.json`; run `python3 scripts/sync-mcp.py`
   (`python` on Windows) after editing it. `.mcp.json`, `.cursor/mcp.json` and the generated
   block in `.codex/config.toml` are generated: never edit them by hand.

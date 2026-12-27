@@ -2,6 +2,7 @@
 """Move the team to the newest versions of the tools Dependabot can't read.
 
     python scripts/bump-shared-tools.py
+    python scripts/bump-shared-tools.py --licenses   # only .agents/licenses, for a new skill
 
 Changes files and prints a summary; it commits nothing. The "Weekly tool updates" workflow
 runs it and opens a PR. Covers the skills in skills-lock.json, the MCP servers pinned to a
@@ -13,8 +14,10 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.error
 import urllib.request
-from pathlib import Path
+from functools import lru_cache
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -48,15 +51,6 @@ def bump_skills():
     )
     if result.returncode:
         sys.exit(f"skills update failed:\n{result.stderr}")
-    # The updater drops licence files, which those licences require us to keep. Putting one
-    # back in its skill would make the skill look edited, so they go in their own folder.
-    lost = subprocess.run(
-        ["git", "ls-files", "--deleted", ".agents/skills/*/LICENSE*"],
-        cwd=ROOT, capture_output=True, text=True, check=True,
-    ).stdout.split()
-    for path in lost:
-        (ROOT / ".agents/licenses").mkdir(exist_ok=True)
-        write(f".agents/licenses/{path.split('/')[2]}.txt", git_show(path))
     flagged = set(re.findall(r"audits on skills\.sh flag ([\w-]+)", result.stderr))
     before = json.loads(git_show("skills-lock.json"))["skills"]
     after = json.loads(read("skills-lock.json"))["skills"]
@@ -73,6 +67,49 @@ def git_show(path):
         ["git", "show", f"HEAD:{path}"], cwd=ROOT, capture_output=True, text=True,
         encoding="utf-8", check=True,
     ).stdout
+
+
+@lru_cache
+def first_file(repo, commit, folder, names):
+    for name in names:
+        try:
+            with open_url(f"https://raw.githubusercontent.com/{repo}/{commit}/{folder / name}") as page:
+                return page.read().decode("utf-8").replace("\r\n", "\n").strip() + "\n"
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise
+    return ""
+
+
+def find_license(skill):
+    """The licence closest to the skill in its publisher's repo, with any notices."""
+    for folder in PurePosixPath(skill["skillPath"]).parents:
+        source = skill["source"], skill["commit"], folder
+        if text := first_file(*source, ("LICENSE", "LICENSE.md", "LICENSE.txt")):
+            notice = first_file(*source, ("NOTICE", "NOTICE.md", "NOTICE.txt"))
+            return f"{text}\n{notice}" if notice else text
+    return ""
+
+
+def bump_licenses():
+    """Skill licences require us to keep their text with our copy. A file added to a skill's
+    own folder makes the skill look edited, and the next update deletes it, so they live in
+    .agents/licenses/<skill>.txt."""
+    folder = ROOT / ".agents/licenses"
+    folder.mkdir(exist_ok=True)
+    for file in sorted(folder.glob("*.txt")):
+        if not (ROOT / ".agents/skills" / file.stem).exists():
+            file.unlink()
+            yield f"License of `{file.stem}`: removed with the skill"
+    for name, skill in json.loads(read("skills-lock.json"))["skills"].items():
+        file = folder / f"{name}.txt"
+        old = file.read_text(encoding="utf-8") if file.exists() else ""
+        new = find_license(skill)
+        if not new:
+            yield f"License of `{name}`: **none found in {skill['source']}, so check that we may use it**"
+        elif new != old:
+            write(f".agents/licenses/{name}.txt", new)
+            yield f"License of `{name}`: {'**changed, so read it**' if old else 'added'}"
 
 
 def bump_mcp_servers():
@@ -161,8 +198,9 @@ def bump_supabase():
 
 
 def main():
-    for bump in (bump_skills, bump_mcp_servers, bump_claude_plugins, bump_codex_plugins,
-                 bump_supabase):
+    everything = (bump_skills, bump_licenses, bump_mcp_servers, bump_claude_plugins,
+                  bump_codex_plugins, bump_supabase)
+    for bump in (bump_licenses,) if "--licenses" in sys.argv[1:] else everything:
         for line in bump():
             print(f"- {line}")
 
