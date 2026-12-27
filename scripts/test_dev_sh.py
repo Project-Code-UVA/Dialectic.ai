@@ -924,9 +924,12 @@ class OpenDesignTests(DevShTest):
         code, out = self.dev("setup", "--agent", ",".join(self.AGENTS), "--yes")
         self.assertEqual(code, 0, out)
         self.assertIn("Open Design answered (version 1.0.0)", out)
+        with ThreadPoolExecutor() as pool:
+            reports = dict(zip(self.AGENTS, pool.map(
+                lambda agent: self.dev("status", "--agent", agent)[1], self.AGENTS)))
         for agent, server in self.servers().items():
             with self.subTest(agent):
-                self.assertIn("1.0.0", self.dev("status", "--agent", agent)[1])
+                self.assertIn("1.0.0", reports[agent])
                 self.assertEqual(os.path.normcase(server["command"]), os.path.normcase(right[agent]["command"]))
                 self.assertTrue(self.start(server))
         self.assertIn("mine", json.loads((self.home / ".cursor/mcp.json").read_text())["mcpServers"])
