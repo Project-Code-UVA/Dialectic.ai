@@ -38,6 +38,8 @@ SERVERS = ["playwright", "vercel", "supabase", "render"]
 LOGINS = ["vercel", "supabase", "render"]
 MAC = sys.platform == "darwin"
 HAS_OPEN_DESIGN = MAC or WINDOWS  # there is no Linux version of the app
+# The major version of Node.js the project uses.
+NODE = json.loads((ROOT / "web/package.json").read_text(encoding="utf-8"))["engines"]["node"].split(".")[0]
 CODEX_PSTACK = "1.0.2"
 CLAUDE_PSTACK = "a" * 40  # the commit the team uses
 # The tools in the tests' copy of the repo. They match the fakes below, not the real repo, so
@@ -195,7 +197,7 @@ for url in "$@"; do :; done
 latest() { cat "$S/latest-$1" 2>/dev/null || echo "$2"; }
 [ -f "$S/offline" ] && exit 6
 case "$url" in
-  https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt) echo "abc123  node-v$(latest node 24.99.0)-aix-ppc64.tar.gz" ;;
+  https://nodejs.org/dist/latest-v"$NODE".x/SHASUMS256.txt) echo "abc123  node-v$(latest node "$NODE.99.0")-aix-ppc64.tar.gz" ;;
   https://pypi.org/pypi/uv/json) echo "{\"info\":{\"version\":\"$(latest uv 9.9.9)\"}}" ;;
   https://api.github.com/repos/cli/cli/releases/latest) echo "{\"tag_name\":\"v$(latest gh 9.9.9)\"}" ;;
   https://registry.npmjs.org/-/package/@anthropic-ai/claude-code/dist-tags) echo "{\"stable\":\"$(latest claude 9.9.8)\",\"latest\":\"99.0.0\"}" ;;
@@ -263,7 +265,38 @@ class DevShTest(unittest.TestCase):
         self.repo = self.home / "code" / "dialectic"
         self.bin = self.base / "bin"
         self.state = self.home / "state"
-        for folder in (self.repo, self.bin, self.state, self.home / "shelf"):
+        system = os.environ["PATH"] if WINDOWS else "/usr/bin:/bin:/usr/sbin:/sbin"
+        self.env = {
+            **{k: v for k, v in os.environ.items() if k in ("SYSTEMROOT", "TEMP", "TMP", "LANG", "PATHEXT")},
+            "HOME": str(self.home),
+            "PATH": str(self.bin) + os.pathsep + system,
+            "SHELL": "/bin/zsh",
+            "HOMEBREW_PREFIX": str(self.home / "homebrew"),
+            "TERM": "xterm",
+            "LC_ALL": "C.UTF-8" if not sys.platform == "darwin" else "en_US.UTF-8",
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+        if WINDOWS:
+            self.env["LOCALAPPDATA"] = str(self.home / "AppData")
+            self.env["USERPROFILE"] = str(self.home)
+
+        # Every test starts from the same files, so they are made once and then copied.
+        machine = os.environ.get("DEV_TEST_MACHINE")
+        if machine:
+            shutil.copytree(machine, self.base, symlinks=True, dirs_exist_ok=True)
+            config = self.repo / ".git/config"  # the address of origin
+            config.write_text(config.read_text().replace(Path(machine).as_posix(), self.base.as_posix()))
+        else:
+            self.new_machine()
+        if WINDOWS:
+            # Git Bash puts its own tools, such as curl, ahead of PATH. Every script reads this
+            # file first, so the fakes win again.
+            first = self.home / "fakes-first.sh"
+            first.write_text(f"PATH=\"$(cygpath -u '{self.bin.as_posix()}'):$PATH\"\n", newline="\n")
+            self.env["BASH_ENV"] = first.as_posix()
+
+    def new_machine(self):
+        for folder in (self.repo, self.bin, self.state, self.home / "shelf", self.home / "homebrew"):
             folder.mkdir(parents=True)
         files = subprocess.run(
             ["git", "ls-files", "-co", "--exclude-standard", "-z"],
@@ -288,43 +321,21 @@ class DevShTest(unittest.TestCase):
         (market / "marketplace.json").write_text(
             json.dumps({"plugins": [{"name": "pstack", "source": "./harness/claude"}]}))
         node = shutil.which("node")
-        self.write_fake(self.bin / "node", f'case "$1" in -v | --version) echo v24.99.0; exit ;; esac\nexec "{Path(node).as_posix()}" "$@"\n')
+        self.write_fake(self.bin / "node", f'case "$1" in -v | --version) echo v{NODE}.99.0; exit ;; esac\nexec "{Path(node).as_posix()}" "$@"\n')
 
-        system = os.environ["PATH"] if WINDOWS else "/usr/bin:/bin:/usr/sbin:/sbin"
-        self.env = {
-            **{k: v for k, v in os.environ.items() if k in ("SYSTEMROOT", "TEMP", "TMP", "LANG", "PATHEXT")},
-            "HOME": str(self.home),
-            "PATH": str(self.bin) + os.pathsep + system,
-            "SHELL": "/bin/zsh",
-            "HOMEBREW_PREFIX": str(self.home / "homebrew"),
-            "TERM": "xterm",
-            "LC_ALL": "C.UTF-8" if not sys.platform == "darwin" else "en_US.UTF-8",
-            "GIT_CONFIG_NOSYSTEM": "1",
-        }
-        (self.home / "homebrew").mkdir()
-        if WINDOWS:
-            self.env["LOCALAPPDATA"] = str(self.home / "AppData")
-            self.env["USERPROFILE"] = str(self.home)
-            # Git Bash puts its own tools, such as curl, ahead of PATH. Every script reads this
-            # file first, so the fakes win again.
-            first = self.home / "fakes-first.sh"
-            first.write_text(f"PATH=\"$(cygpath -u '{self.bin.as_posix()}'):$PATH\"\n", newline="\n")
-            self.env["BASH_ENV"] = first.as_posix()
-
+        # Git's background cleanup would move files while a test compares them.
+        (self.home / ".gitconfig").write_text(
+            "[maintenance]\n\tauto = false\n[user]\n\tname = Test Person\n\temail = test@example.com\n")
         self.git("init", "-q", "--bare", str(self.home / "origin.git"))
         self.git("init", "-q", "-b", "main")
-        self.git("remote", "add", "origin", str(self.home / "origin.git"))
-        # Git's background cleanup would move files while a test compares them.
-        self.git("config", "--global", "maintenance.auto", "false")
-        self.git("config", "--global", "user.name", "Test Person")
-        self.git("config", "--global", "user.email", "test@example.com")
+        self.git("remote", "add", "origin", (self.home / "origin.git").as_posix())
         self.git("add", "-A")
         self.git("commit", "-qm", "start")
 
     # -- building a machine ------------------------------------------------
 
     def write_fake(self, path, body):
-        text = '#!/usr/bin/env bash\nS="$HOME/state"\n' + body.lstrip("\n")
+        text = f'#!/usr/bin/env bash\nS="$HOME/state" NODE={NODE}\n' + body.lstrip("\n")
         path.write_text(text, encoding="utf-8", newline="\n")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
@@ -516,8 +527,9 @@ class DevShTest(unittest.TestCase):
                     answer = steps.pop(0)[1]
                     if callable(answer):
                         answer = answer() or ""
-                    time.sleep(0.05)
-                    os.write(fd, answer.encode())
+                    if answer:
+                        time.sleep(0.05)
+                        os.write(fd, answer.encode())
             else:
                 os.kill(pid, 9)
                 self.fail(f"timed out waiting for {steps[:1]}\n{output[-3000:]}")
@@ -811,6 +823,16 @@ class SharedToolTests(DevShTest):
         self.assertEqual(settings["extraKnownMarketplaces"]["cursor-plugins"]["source"]["ref"], "c" * 40)
         self.assertEqual(settings["enabledPlugins"], {"pstack@cursor-plugins": True})
 
+        # Render's Python stays in the project's series. nvm skips versions that aren't releases.
+        (self.repo / "api/.python-version").write_text("3.98\n")
+        releases = [{"version": v, "stable": "-" not in v} for v in ("3.99.1", "3.98.8-rc.1", "3.98.7", "3.98.6")]
+        for nvm, moved in (("v9.9.9", 2), ("v9.9.9", 0), ("nightly", 0)):
+            bump.open_url = lambda url: contextlib.nullcontext(io.StringIO(json.dumps(releases)))
+            bump.latest_release = {"nvm-sh/nvm": nvm}.__getitem__
+            self.assertEqual(len([*bump.bump_python(), *bump.bump_nvm()]), moved)
+        self.assertIn('value: "3.98.7"', (self.repo / "render.yaml").read_text(encoding="utf-8"))
+        self.assertIn("\nNVM_VERSION=v9.9.9\n", (self.repo / "dev.sh").read_text(encoding="utf-8"))
+
         # Nothing pinned at all is fine too.
         self.write_tools({".ai/mcp.servers.json": {"servers": {}}})
         self.assertEqual([*bump.bump_mcp_servers()], [])
@@ -1029,15 +1051,15 @@ class UpdateTests(DevShTest):
         self.ready_machine("codex")
         self.git("push", "-q", "origin", "main")
         versions = self.home / ".nvm/versions/node"
-        for version in ("v24.99.0", "v24.100.0"):
+        for version in (f"v{NODE}.99.0", f"v{NODE}.100.0"):
             (versions / version / "bin").mkdir(parents=True)
             shutil.copy2(self.bin / "node", versions / version / "bin/node")
         (self.bin / "node").unlink()
-        self.env["PATH"] = str(versions / "v24.99.0/bin") + os.pathsep + self.env["PATH"]
-        self.latest(node="24.100.0")
+        self.env["PATH"] = str(versions / f"v{NODE}.99.0/bin") + os.pathsep + self.env["PATH"]
+        self.latest(node=f"{NODE}.100.0")
         code, out = self.dev("update", "--agent", "codex")
         self.assertEqual(code, 0, out)
-        self.assertIn("24.100.0 is installed. Open a new terminal", out)
+        self.assertIn(f"{NODE}.100.0 is installed. Open a new terminal", out)
 
     def test_offline_is_not_the_latest(self):
         self.ready_machine("codex")
@@ -1170,7 +1192,7 @@ class SetupTests(DevShTest):
         nvm = self.home / ".nvm"
         nvm.mkdir()
         (nvm / "nvm.sh").write_text(
-            'nvm() { d="$HOME/.nvm/versions/node/v24.99.0/bin"; mkdir -p "$d"; '
+            f'nvm() {{ d="$HOME/.nvm/versions/node/v{NODE}.99.0/bin"; mkdir -p "$d"; '
             f"printf '#!/bin/sh\\nexec \"{node}\" \"$@\"\\n' >\"$d/node\"; "
             'cp "$HOME/shelf/npm" "$d/npm"; chmod +x "$d/node"; }\n')
         enter = self.ENTER
@@ -1428,24 +1450,24 @@ class ShellCommandTests(DevShTest):
         self.ready_machine("codex")
         self.write_fake(self.bin / "uname", "echo Darwin\n")  # CI runs this on Linux.
         brew = self.home / "homebrew"
-        for folder in ("bin", "opt/node@24/bin"):
+        for folder in ("bin", f"opt/node@{NODE}/bin"):
             (brew / folder).mkdir(parents=True)
         (self.bin / "brew").rename(brew / "bin/brew")
         (self.bin / "codex").rename(brew / "bin/codex")
-        (self.bin / "node").rename(brew / "opt/node@24/bin/node")
+        (self.bin / "node").rename(brew / f"opt/node@{NODE}/bin/node")
         # On Linux there is no stand-in Open Design app, so setup asks for it.
         steps = [] if HAS_OPEN_DESIGN else [(r"open the download page", "s\r")]
         code, out = self.add_command(*steps)
         self.assertEqual(code, 0, out)
         path = f'. "{self.home}/.zshrc"; command -v node; command -v codex'
         found = subprocess.run(["bash", "-c", path], env=self.env, capture_output=True, text=True, timeout=30)
-        self.assertEqual(found.stdout.splitlines(), [str(brew / "opt/node@24/bin/node"), str(brew / "bin/codex")])
+        self.assertEqual(found.stdout.splitlines(), [str(brew / f"opt/node@{NODE}/bin/node"), str(brew / "bin/codex")])
 
         # Homebrew sometimes links that Node itself. Then one folder is enough.
-        (brew / "opt/node@24/bin/node").rename(brew / "bin/node")
+        (brew / f"opt/node@{NODE}/bin/node").rename(brew / "bin/node")
         (self.home / ".zshrc").unlink()
         self.add_command(*steps)
-        self.assertNotIn("node@24", (self.home / ".zshrc").read_text())
+        self.assertNotIn(f"node@{NODE}", (self.home / ".zshrc").read_text())
 
     def test_command_runs_from_anywhere_in_the_repo(self):
         self.ready_machine("codex")
@@ -1463,29 +1485,41 @@ class ShellCommandTests(DevShTest):
             self.assertIn("inside the Dialectic.ai repo", outside.stderr)
 
 
-def run_alone(test):
+def run_alone(test, machine):
     done = subprocess.run([sys.executable, __file__, test], capture_output=True, text=True,
-                          encoding="utf-8", errors="replace")
+                          encoding="utf-8", errors="replace", env={**os.environ, "DEV_TEST_MACHINE": machine})
     return test, done.returncode, done.stderr
 
 
-if __name__ == "__main__":
-    if len(sys.argv) > 1:
-        unittest.main()
+def main(part="1/1"):
+    """Runs every test, or with part "2/3" the second of three shares, one for each CI machine."""
     # Each test has its own folder and home, so they can all run side by side.
     names = [test.id().removeprefix("__main__.") for suite in
              unittest.defaultTestLoader.loadTestsFromModule(sys.modules["__main__"])
              for test in suite]
     if WINDOWS:
         names = [name for name in names if name in WINDOWS_TESTS]
+    number, parts = map(int, part.split("/"))
+    names = names[number - 1::parts]
     sys.stdout.reconfigure(encoding="utf-8")
     failed = 0
-    with ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
-        for name, code, log in pool.map(run_alone, names):
-            result = "FAILED" if code else "skipped" if "skipped=" in log else "ok"
-            print(f"{result:8}{name}", flush=True)
-            if code:
-                failed += 1
-                print(log)
+    first = DevShTest()
+    first.setUp()
+    try:
+        with ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
+            for name, code, log in pool.map(run_alone, names, itertools.repeat(str(first.base))):
+                result = "FAILED" if code else "skipped" if "skipped=" in log else "ok"
+                print(f"{result:8}{name}", flush=True)
+                if code:
+                    failed += 1
+                    print(log)
+    finally:
+        first.doCleanups()
     print(f"{len(names)} tests, {failed} failed")
-    sys.exit(1 if failed else 0)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and "/" not in sys.argv[1]:
+        unittest.main()
+    sys.exit(main(*sys.argv[1:]))
