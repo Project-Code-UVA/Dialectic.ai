@@ -15,15 +15,15 @@
       "sourceType": "github"
     },
     "emil-design-eng": {
-      "commit": "51a843f5336972a49138d4ea1a4226572832f0c7",
-      "computedHash": "cfc88d582afa9fc5bce16699a4f7c1cee1728e278cd433e6852f8164650e57ba",
+      "commit": "f5ea3bc7340940483154e298c5c30905bad43b94",
+      "computedHash": "d4e7ce63fc7f70a951df176385fd4207478cf1e2c6b5e65ecbda34f1bd644412",
       "skillPath": "skills/emil-design-eng/SKILL.md",
       "source": "emilkowalski/skills",
       "sourceType": "github"
     },
     "impeccable": {
-      "commit": "6e7765487e0753ba4ac7fd9cd8af6b6086e7d78a",
-      "computedHash": "15cf2d33fb76c6778f85707788206038de0a85d522e0469fd215100c5390c454",
+      "commit": "a4c486206b5f17c7aab885bc314046352c62877a",
+      "computedHash": "48b10cd4340170104779e01ccabc54210976cf2366c556a0ec31e91275e3b20a",
       "skillPath": ".agents/skills/impeccable/SKILL.md",
       "source": "pbakaus/impeccable",
       "sourceType": "github"
