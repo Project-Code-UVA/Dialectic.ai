@@ -21,7 +21,7 @@ services:
     envVars:
       # Render reads .python-version only from the repo root; ours lives in api/.
       - key: PYTHON_VERSION
-        value: "3.14.10"
+        value: "3.14.11"
       - key: CORS_ORIGINS
         sync: false
       - key: DATABASE_URL
